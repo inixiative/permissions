@@ -1,3 +1,10 @@
+## 0.31.0 — reflect an action over rows
+
+- `makeRebacCheck` now also gives you `check.toCondition(permix, resource, action)`.
+  The returned `RowReflection` carries a JSON Rules condition for supported policies or
+  `requiresCheck` with the reason and path. It includes declared list checks and anchored
+  entitlements backed by the current permissions of each grantor.
+
 ## 0.30.0 — layer-by-layer `hydrateMany` and batched `loadMany`
 
 Breaking, with no compatibility path (no users).

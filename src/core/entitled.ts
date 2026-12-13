@@ -10,7 +10,21 @@ import {
 import { asOwner, permixId } from './identity';
 import { whyEntitlementWhereLeavesLens } from './lens';
 import { reachableFrom } from './reachableFrom';
-import type { PermixLike, Row } from './types';
+import type { ResolvedSchemaMap } from './schemaMap';
+import type { Entitlement, PermixLike, Row } from './types';
+
+export const entitlementsForAction = (
+  schemaMap: ResolvedSchemaMap,
+  resource: string,
+  action: string,
+  held: (resource: string, action: string) => readonly Entitlement[],
+): Entitlement[] => {
+  const entries: Entitlement[] = [];
+  for (const implying of reachableFrom(schemaMap, resource, action)) {
+    for (const entry of held(resource, implying)) entries.push(entry);
+  }
+  return entries;
+};
 
 const holds = (where: Condition, record: Row): boolean => checkRule(where, record) === true;
 
@@ -29,9 +43,13 @@ export const entitled = <R extends string, T>(
 ): T => {
   const { above } = walk;
   if (above && !above.has(record)) return walk.algebra.none;
-  const held = [...reachableFrom(walk.schemaMap, resource, action)].flatMap(
-    (implying) => permix.entitlements?.(resource, implying) ?? [],
+  const held = entitlementsForAction(
+    walk.schemaMap,
+    resource,
+    action,
+    (resource, implying) => permix.entitlements?.(resource, implying) ?? [],
   );
+  if (!held.length) return walk.algebra.none;
   return walk.algebra.any(
     held.map(
       ({ anchor, where, owner, ref, grantsBelow }) =>

@@ -49,6 +49,17 @@ export type SetupOptions = { replace?: boolean; owner?: PermixLike };
 
 type PermissionState = Record<string, ActionState>;
 
+type Installed = {
+  grants: PermissionState;
+  held: (resource: string, action: string) => readonly Entitlement[];
+  superadmin: boolean;
+};
+
+const installed = new WeakMap<object, () => Installed | undefined>();
+
+// why: dehydrate loses callbacks and entitlements. Only the original check can vouch for its table.
+export const installedPermissions = (actor: PermixLike) => installed.get(actor)?.();
+
 const isEntitlement = (entry: PermissionEntry): entry is EntitlementEntry =>
   (entry as EntitlementEntry).anchor !== undefined;
 
@@ -91,7 +102,11 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
   let entitlements = new Map<string, Entitlement[]>();
   let granted = new Map<string, EntitlementEntry[]>();
 
-  return {
+  let updating: object | undefined;
+  const held = (resource: string, action: string) =>
+    entitlements.get(`${resource}\0${action}`) ?? [];
+
+  const actor: Permix<Action> = {
     check: (resource, action, id, data) => {
       if (isSuperadmin) return true;
       // Only probe entities we actually set up: an unregistered key makes permix log a spurious
@@ -106,6 +121,8 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     setup: async (perms, options) => {
       const entries = castArray(perms);
       for (const entry of entries) validate(entry, options?.owner);
+      const update = {};
+      updating = update;
       if (options?.replace) {
         accumulated = {};
         entitlements = new Map();
@@ -144,12 +161,25 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
         accumulated[key] = { ...accumulated[key], ...actions };
       }
       await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
+      if (updating === update) updating = undefined;
     },
-    entitlements: (resource, action) => [...(entitlements.get(`${resource}\0${action}`) ?? [])],
+    entitlements: (resource, action) => [...held(resource, action)],
     setSuperadmin: (value) => {
       isSuperadmin = value;
     },
     isSuperadmin: () => isSuperadmin,
     getJSON: () => permix.dehydrate() as Record<string, Record<string, boolean>>,
   };
+  const { check, isSuperadmin: bypass, entitlements: readHeld } = actor;
+  installed.set(actor, () => {
+    if (
+      updating ||
+      Object.getOwnPropertyDescriptor(actor, 'check')?.value !== check ||
+      Object.getOwnPropertyDescriptor(actor, 'isSuperadmin')?.value !== bypass ||
+      Object.getOwnPropertyDescriptor(actor, 'entitlements')?.value !== readHeld
+    )
+      return undefined;
+    return { grants: accumulated, held, superadmin: isSuperadmin };
+  });
+  return actor;
 };

@@ -1221,25 +1221,63 @@ and declare in the map any computed value a rule reads.
   `permissions.idField` (see [The check engine](#the-check-engine)), so
   `engineGlobals.set('permissions.idField', 'uuid')` typechecks without redeclaring it.
 
-## Roadmap: 1.0, reflection
+## Which rows can this actor read?
 
-Today the engine checks: one record, already loaded, allow or deny. 1.0, by the end of 2026, adds reflection: the same
-rules compile to a Prisma `where` and to SQL, the two targets
-[`@inixiative/json-rules`](https://github.com/inixiative/json-rules) already has. Serialization made
-rules data you can store and let tenants author; reflection makes that data answer questions about
-whole tables:
+`check.toCondition` holds the actor and action fixed. It uses the same schema and options
+as `check`. You can compare its answer to checking each record directly.
 
-- **Which records can this actor read?** One query, paged, sorted and indexed, instead of loading
-  candidates and checking each.
-- **Who can read this record?** The reverse question, for notification recipients and audits.
+```ts
+import { check as checkRule } from '@inixiative/json-rules';
+import { makeRebacCheck } from '@inixiative/permissions';
 
-It is mostly a mapping. The algebra is positive, and what a query can't express cleanly (negation,
-missing values, array and aggregate rules) is already refused in permission rules and entitlement
-`where`s. A condition reuses json-rules' compilers, `any` and `all` become `OR` and `AND`, a
-relation walk becomes a nested relation filter, role grants become `id IN (...)` or `TRUE`, and an
-entitlement becomes its anchor path, its `where` and its owner's own permissions, compiled the same
-way. Bridges to another data source are where it degrades: prefetch the far ids, or fall back to
-`check` for that hop. `check` stays for single records.
+const check = makeRebacCheck(schemaMap);
+const resource = 'db:Document';
+const result = check.toCondition(permix, resource, 'read');
+
+const readable = documents.filter(record =>
+  result.kind === 'exact'
+    ? checkRule(result.condition, record) === true
+    : check(permix, { resource, record }, 'read'),
+);
+```
+
+**Use complete, fully hydrated rows from the declared map.** Include every list item and
+the relations declared under it. Use `check` for partial or enriched rows, including
+rows carrying undeclared `permissionRules`. The map cannot detect those extra properties.
+Only a literal `true` from JSON Rules means allow.
+
+The condition describes one snapshot. Build it again when grants, grantors, the map
+or the acting permissions change. For a document entitlement anchored at a space,
+a row has to meet all three requirements.
+
+1. Its space has the anchor ID.
+2. The entitlement's `where` holds on the document.
+3. The grantor can perform the requested action on that same document. A chain
+   repeats this check at each link.
+
+A declared list rule becomes one `arrayOperator: 'any'` condition. One item has to
+satisfy the entire condition. Two separate list rules can match different items.
+Even an unconditional item grant needs at least one item.
+
+### When a record still needs a check
+
+Reflection supports tables from `createPermissions` with boolean grants, required
+string keys, action delegation, positive groups, local to-one walks and one declared
+list per path. Comparisons cover required string columns with literal `equals` or
+`in`, and required booleans with literal `equals`. String comparisons stay exact.
+The same limits apply to entitlement conditions and the grantors' policies.
+
+A `requiresCheck` result has a `path` and a `reason`, with no partial condition.
+Examples include stored rules, `additionalRules`, callbacks, custom actors, supplied
+data, bridge hops, polymorphic hops, recursion and expansion beyond the work limit.
+One unsupported branch is enough, even inside an OR. The usual schema validation
+errors still throw. Superadmins retain their normal access.
+
+The exactness guarantee concerns the in-memory JSON Rules check. Verify that the
+target query adapter and database return the same rows before using a compiled
+filter for authorization. For overfetch or `requiresCheck`, check the complete
+candidate set before counting or paginating. The reverse question of which actors
+can read one row remains open.
 
 ## Performance
 

@@ -1,7 +1,10 @@
 import { type Admission, booleanAlgebra, pathsAlgebra } from './algebra';
+import { type RowReflection, reflectAction } from './reflectAction';
 import type { SchemaMap } from './schemaMap';
 import type { ActionRule, CheckOptions, PermixLike, Subject } from './types';
-import { makeWalker } from './walker';
+import { checkedMap, makeWalker } from './walker';
+
+export type { RowReflection } from './reflectAction';
 
 export type RebacCheck<R extends string = string> = (
   permix: PermixLike,
@@ -25,9 +28,15 @@ export type RebacCheck<R extends string = string> = (
 export const makeRebacCheck = <R extends string = string>(
   schemaMap: SchemaMap<R>,
   { additionalRules }: CheckOptions = {},
-): RebacCheck<R> => {
+): RebacCheck<R> & {
+  toCondition: (permix: PermixLike, resource: R, action: string) => RowReflection;
+} => {
   const walker = makeWalker(schemaMap, booleanAlgebra, false, additionalRules);
-  return (permix, subject, actionOrRule) => walker(permix, subject, actionOrRule);
+  const check: RebacCheck<R> = (permix, subject, actionOrRule) =>
+    walker(permix, subject, actionOrRule);
+  const toCondition = (permix: PermixLike, resource: R, action: string) =>
+    reflectAction(checkedMap(schemaMap, resource), permix, resource, action, additionalRules);
+  return Object.assign(check, { toCondition });
 };
 
 export type RebacPaths<R extends string = string> = (

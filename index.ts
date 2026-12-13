@@ -16,7 +16,15 @@ export {
   type PositionUnderListItem,
   whyEntitlementWhereLeavesLens,
 } from './src/core/lens';
-export * from './src/core/permix';
+export {
+  type ActionState,
+  createPermissions,
+  type EntitlementEntry,
+  type GrantEntry,
+  type PermissionEntry,
+  type Permix,
+  type SetupOptions,
+} from './src/core/permix';
 export { pseudoRecordsBelowAnchor, pseudoRecordsOfEntitlement } from './src/core/pseudoRecords';
 export { reachableFrom } from './src/core/reachableFrom';
 export * from './src/core/redundantEntitlements';

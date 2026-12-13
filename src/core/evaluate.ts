@@ -5,13 +5,22 @@ import { bridgeHop, lookupFar } from './bridgeHop';
 import { entitled } from './entitled';
 import { answerOnce } from './freezeThenJudgeOnce';
 import { permixId, rowId } from './identity';
+import { interpretAction } from './interpretAction';
+import { interpretRule } from './interpretRule';
 import type { PositionUnderListItem } from './lens';
 import { recordId } from './recordId';
 import { listOf, relationOf } from './relations';
 import { identityKeyOfRow } from './rowKeys';
 import type { ResolvedSchemaMap } from './schemaMap';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from './supplied';
-import type { ActionRule, AdditionalRules, PermixLike, Row } from './types';
+import type {
+  ActionRule,
+  AdditionalRules,
+  ListCheck,
+  PermixLike,
+  RelationCheck,
+  Row,
+} from './types';
 import { validateActionRule } from './validateActionRule';
 
 // One walk: the app's schema map, the schema, the bridge dictionary built on first use, and how
@@ -134,12 +143,26 @@ export const evaluate = <R extends string, T>(
 ): T => {
   const { algebra } = walk;
   if (permix.isSuperadmin?.()) return algebra.unit;
-  if (isNil(actionOrRule)) return algebra.none; // null = terminal deny
-  if (typeof actionOrRule === 'boolean') return actionOrRule ? algebra.unit : algebra.none;
-
-  if (typeof actionOrRule === 'string')
-    return walkAction(walk, permix, resource, record, actionOrRule, visited);
-  return walkRule(walk, permix, resource, record, actionOrRule, visited);
+  return interpretRule(actionOrRule, {
+    algebra,
+    group: (kind, rules) =>
+      algebra[kind](
+        rules.map((rule) => () => evaluate(walk, permix, resource, record, rule, visited)),
+      ),
+    action: (action) => walkAction(walk, permix, resource, record, action, visited),
+    related: (rule) => walkRelation(walk, permix, resource, record, rule, visited),
+    item: (rule) => walkList(walk, permix, resource, record, rule, visited),
+    condition: (rule) => {
+      const filled = recordWithSuppliedData(
+        walk.schemaMap,
+        resource,
+        record,
+        walk.bridgeData,
+        walk.suppliedDictionary(),
+      );
+      return checkRule(rule, filled) === true ? algebra.unit : algebra.none;
+    },
+  });
 };
 
 const walkAction = <R extends string, T>(
@@ -166,16 +189,32 @@ const walkAction = <R extends string, T>(
       granted,
       () => (visited.get(key) === hops ? algebra.loop(resource, actionOrRule) : algebra.none),
     ]);
-  const walkRules = () => {
+  const admit = () => {
     visited.set(key, hops);
     try {
-      return walkActionRules(walk, permix, resource, record, actionOrRule, visited);
+      return interpretAction(
+        walk.schemaMap,
+        resource,
+        actionOrRule,
+        algebra,
+        granted,
+        (schema) =>
+          evaluate(
+            walk,
+            permix,
+            resource,
+            record,
+            withStoredRules(walk, resource, record, actionOrRule, schema),
+            visited,
+          ),
+        () => entitled(walk, permix, resource, record, actionOrRule, visited),
+      );
     } finally {
       visited.delete(key);
     }
   };
   // why: a node at no hops is on the starting row, where the walk is shallow; only a hop makes it repeat
-  if (hops === 0) return algebra.any([granted, walkRules]);
+  if (hops === 0) return admit();
   oneCheck.answers ??= new WeakMap();
   let byNode = oneCheck.answers.get(record);
   if (!byNode) {
@@ -200,7 +239,7 @@ const walkAction = <R extends string, T>(
   let answer: T;
   let footprint: RememberedAnswer<T>[] | undefined;
   try {
-    answer = algebra.any([granted, walkRules]);
+    answer = admit();
   } finally {
     footprint = oneCheck.footprintOfThisNode;
     oneCheck.footprintOfThisNode = footprintOfCaller;
@@ -213,16 +252,15 @@ const walkAction = <R extends string, T>(
   return answer;
 };
 
-const walkActionRules = <R extends string, T>(
+const withStoredRules = <R extends string, T>(
   walk: Walk<R, T>,
-  permix: PermixLike,
   resource: R,
   record: Row,
   actionOrRule: string,
-  visited: Visited,
-): T => {
-  const schemaRule = walk.schemaMap.permissions[resource]?.actions[actionOrRule] ?? null;
+  schemaRule: ActionRule,
+): ActionRule => {
   const rowRules = record.permissionRules as Record<string, ActionRule> | null | undefined;
+  if (!rowRules && !walk.additionalRules) return schemaRule;
   const additionalRules = (walk.additionalRules?.(resource, record) ?? []).filter(
     (rules): rules is Record<string, ActionRule> => isPlainObject(rules),
   );
@@ -256,11 +294,7 @@ const walkActionRules = <R extends string, T>(
     : [];
   // A record's own rule and the app's additional rules are additive (OR) with the schema rule: each can only widen.
   const added = [...(rowRuleHolds ? [rowRule as ActionRule] : []), ...additionalRulesThatHold];
-  const merged: ActionRule = added.length ? { any: [schemaRule, ...added] } : schemaRule;
-  return walk.algebra.any([
-    () => evaluate(walk, permix, resource, record, merged, visited),
-    () => entitled(walk, permix, resource, record, actionOrRule, visited),
-  ]);
+  return added.length ? { any: [schemaRule, ...added] } : schemaRule;
 };
 
 // An item of a supplied list has no actions: only its rules, in any and all, hold on it.
@@ -273,81 +307,18 @@ const holdsOnSuppliedRow = (rule: ActionRule, row: Row): boolean => {
   return false;
 };
 
-const walkRule = <R extends string, T>(
+const walkList = <R extends string, T>(
   walk: Walk<R, T>,
   permix: PermixLike,
   resource: R,
   record: Row,
-  rule: Exclude<ActionRule, string | boolean | null>,
+  rule: ListCheck,
   visited: Visited,
 ): T => {
   const { algebra } = walk;
-  if ('arrayOperator' in rule) {
-    // why: under an item only the declared down tree exists; a second list is never crossed
-    if (walk.under) return algebra.none;
-    if (suppliedModelAt(walk.schemaMap, pathSegments(rule.rel)[0] ?? '')) {
-      const filled = recordWithSuppliedData(
-        walk.schemaMap,
-        resource,
-        record,
-        walk.bridgeData,
-        walk.suppliedDictionary(),
-      );
-      const items = pathSegments(rule.rel).reduce<unknown>(
-        (row, segment) => (isPlainObject(row) ? (row as Row)[segment] : undefined),
-        filled,
-      );
-      return Array.isArray(items) &&
-        items.some((item) => isPlainObject(item) && holdsOnSuppliedRow(rule.condition, item as Row))
-        ? algebra.unit
-        : algebra.none;
-    }
-    const list = listOf(walk.schemaMap, resource, rule.rel);
-    const items = record[rule.rel];
-    if (!list || !Array.isArray(items)) return algebra.none;
-    const under: Walk<R, T> = {
-      ...walk,
-      under: { list: `${resource}.${rule.rel}`, listRelation: list, prefix: [] },
-      hops: (walk.hops ?? 0) + 1,
-      ...(walk.above ? { above: noRows } : {}),
-    };
-    return algebra.any(
-      items
-        .filter((item): item is Row => isPlainObject(item))
-        .map((item) => () => evaluate(under, permix, list.resource, item, rule.condition, visited)),
-    );
-  }
-  if ('rel' in rule && 'action' in rule) {
-    const segments = rule.rel.split('.');
-    let currentResource = resource;
-    let current: Row = record;
-    const walked: string[] = [];
-    for (const segment of segments) {
-      const hop = bridgeHop(bridgesWalkedFromRecords(walk.schemaMap), currentResource, segment);
-      if (hop) {
-        if (walk.under) return algebra.none;
-        const farId = current[hop.localOn];
-        if (isNil(farId)) return algebra.none;
-        const far = lookupFar(walk.getDict(), hop, String(farId));
-        if (!far) return algebra.none;
-        current = far;
-        currentResource = hop.farResource as R;
-      } else {
-        const related = current[segment] as Row | null | undefined;
-        if (!related || Array.isArray(related)) return algebra.none;
-        const next = relationOf(walk.schemaMap, currentResource, segment);
-        if (!next) return algebra.none;
-        walked.push(segment);
-        current = related;
-        currentResource = next.resource;
-      }
-    }
-    const under = walk.under && { ...walk.under, prefix: [...walk.under.prefix, ...walked] };
-    const hopped = { ...walk, hops: (walk.hops ?? 0) + 1, ...(under ? { under } : {}) };
-    return evaluate(hopped, permix, currentResource, current, rule.action, visited);
-  }
-
-  if ('rule' in rule) {
+  // why: under an item only the declared down tree exists; a second list is never crossed
+  if (walk.under) return algebra.none;
+  if (suppliedModelAt(walk.schemaMap, pathSegments(rule.rel)[0] ?? '')) {
     const filled = recordWithSuppliedData(
       walk.schemaMap,
       resource,
@@ -355,18 +326,65 @@ const walkRule = <R extends string, T>(
       walk.bridgeData,
       walk.suppliedDictionary(),
     );
-    return checkRule(rule.rule, filled) === true ? algebra.unit : algebra.none;
-  }
-  if ('any' in rule) {
-    return algebra.any(
-      rule.any.map((r) => () => evaluate(walk, permix, resource, record, r, visited)),
+    const items = pathSegments(rule.rel).reduce<unknown>(
+      (row, segment) => (isPlainObject(row) ? (row as Row)[segment] : undefined),
+      filled,
     );
+    return Array.isArray(items) &&
+      items.some((item) => isPlainObject(item) && holdsOnSuppliedRow(rule.condition, item as Row))
+      ? algebra.unit
+      : algebra.none;
   }
-  if ('all' in rule) {
-    return algebra.all(
-      rule.all.map((r) => () => evaluate(walk, permix, resource, record, r, visited)),
-    );
-  }
+  const list = listOf(walk.schemaMap, resource, rule.rel);
+  const items = record[rule.rel];
+  if (!list || !Array.isArray(items)) return algebra.none;
+  const under: Walk<R, T> = {
+    ...walk,
+    under: { list: `${resource}.${rule.rel}`, listRelation: list, prefix: [] },
+    hops: (walk.hops ?? 0) + 1,
+    ...(walk.above ? { above: noRows } : {}),
+  };
+  return algebra.any(
+    items
+      .filter((item): item is Row => isPlainObject(item))
+      .map((item) => () => evaluate(under, permix, list.resource, item, rule.condition, visited)),
+  );
+};
 
-  return algebra.none;
+const walkRelation = <R extends string, T>(
+  walk: Walk<R, T>,
+  permix: PermixLike,
+  resource: R,
+  record: Row,
+  rule: RelationCheck,
+  visited: Visited,
+): T => {
+  const { algebra } = walk;
+  const segments = rule.rel.split('.');
+  let currentResource = resource;
+  let current: Row = record;
+  const walked: string[] = [];
+  for (const segment of segments) {
+    const hop = bridgeHop(bridgesWalkedFromRecords(walk.schemaMap), currentResource, segment);
+    if (hop) {
+      if (walk.under) return algebra.none;
+      const farId = current[hop.localOn];
+      if (isNil(farId)) return algebra.none;
+      const far = lookupFar(walk.getDict(), hop, String(farId));
+      if (!far) return algebra.none;
+      current = far;
+      currentResource = hop.farResource as R;
+    } else {
+      const related = current[segment] as Row | null | undefined;
+      if (!related || Array.isArray(related)) return algebra.none;
+      const next = relationOf(walk.schemaMap, currentResource, segment);
+      if (!next) return algebra.none;
+      walked.push(segment);
+      current = related;
+      currentResource = next.resource;
+    }
+  }
+  const under = walk.under && { ...walk.under, prefix: [...walk.under.prefix, ...walked] };
+  const hopped = { ...walk, hops: (walk.hops ?? 0) + 1, ...(under ? { under } : {}) };
+  return evaluate(hopped, permix, currentResource, current, rule.action, visited);
 };
