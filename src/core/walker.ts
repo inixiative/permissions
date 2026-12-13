@@ -41,12 +41,19 @@ const assertMap = (schemaMap: ResolvedSchemaMap) =>
     return true;
   });
 
-export const checkedMap = <R extends string>(declared: SchemaMap<R>, resource: R) => {
-  const schemaMap = resolvedSchemaMap(declared);
-  const why = whyNameIsNoModel(schemaMap, resource);
-  if (why) throw new Error(why);
-  assertMap(schemaMap);
-  return schemaMap;
+export const makeCheckedMap = <R extends string>(declared: SchemaMap<R>) => {
+  const whenMade = resolvedSchemaMap(declared);
+  const [nameProblem] = problemsOfMapNames(whenMade);
+  if (nameProblem) throw new Error(nameProblem);
+  indexMap(whenMade);
+  // why: a check made before the app replaced its rules must follow the new ones
+  return (resource: R) => {
+    const schemaMap = resolvedSchemaMap(declared);
+    const why = whyNameIsNoModel(schemaMap, resource);
+    if (why) throw new Error(why);
+    assertMap(schemaMap);
+    return schemaMap;
+  };
 };
 
 export const makeWalker = <R extends string, T>(
@@ -55,10 +62,7 @@ export const makeWalker = <R extends string, T>(
   ignoreWheres = false,
   additionalRules?: AdditionalRules,
 ) => {
-  const whenMade = resolvedSchemaMap(declared);
-  const [nameProblem] = problemsOfMapNames(whenMade);
-  if (nameProblem) throw new Error(nameProblem);
-  indexMap(whenMade);
+  const checkedMap = makeCheckedMap(declared);
   // why: an inline rule passed again as the same object is judged once (and frozen); a fresh literal each call is judged each time
   const inlineKeys = new WeakMap<object, Map<string, object>>();
   const inlineKey = (permissions: object, resource: string): object =>
@@ -69,8 +73,7 @@ export const makeWalker = <R extends string, T>(
     actionOrRule: ActionRule,
     above?: ReadonlySet<Row>,
   ): T => {
-    // why: resolved on each call, so a check made before the app replaced its rules follows the new ones
-    const schemaMap = checkedMap(declared, subject.resource);
+    const schemaMap = checkedMap(subject.resource);
     if (typeof actionOrRule === 'object' && actionOrRule !== null)
       freezeThenJudgeOnce(actionOrRule, inlineKey(schemaMap.permissions, subject.resource), () => {
         if (!validateActionRule(actionOrRule).ok) refuse('the rule asked');

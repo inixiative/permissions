@@ -1,6 +1,7 @@
 ## 0.31.0 — reflect an action over rows
 
-- `makeRebacCheck` now also gives you `check.toCondition(permix, resource, action)`.
+- `makeRebacCondition(schemaMap, options)` builds `toCondition(permix, { resource }, action)`.
+  Use the same schema and options as `makeRebacCheck` and `makeRebacPaths`.
   The returned `RowReflection` carries a JSON Rules condition for supported policies or
   `requiresCheck` with the reason and path. It includes declared list checks and anchored
   entitlements backed by the current permissions of each grantor.

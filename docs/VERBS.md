@@ -14,7 +14,7 @@ what.
 | Verb | Name | What it does |
 | --- | --- | --- |
 | check | `makeRebacCheck` | Build the check for a schema map (the field maps, the polymorphism registries, the bridges and the rules, in one object): may these permissions take this action on this record. |
-| reflect | `check.toCondition` on the result of `makeRebacCheck` | Hold the actor and action fixed and describe the matching rows as a JSON Rules condition, or say why the rows need a check. |
+| reflect | `makeRebacCondition` | Build `toCondition(permix, { resource }, action)` to describe the matching rows as a JSON Rules condition or say why each row needs a check. |
 | check | `makeRebacPaths` | Build the same walk returning every path that admits the action, for attribution; throws `PathLimitError` past its limit. |
 | check a grant | `makeCanGrantEntitlement` | Build the grant check: may this writer hand out this entitlement on one pseudo record. |
 | install | `createPermissions` | Create a permix: the installed form of one holder's grants and entitlements that a check reads. |

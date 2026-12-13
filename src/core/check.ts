@@ -1,10 +1,7 @@
 import { type Admission, booleanAlgebra, pathsAlgebra } from './algebra';
-import { type RowReflection, reflectAction } from './reflectAction';
 import type { SchemaMap } from './schemaMap';
 import type { ActionRule, CheckOptions, PermixLike, Subject } from './types';
-import { checkedMap, makeWalker } from './walker';
-
-export type { RowReflection } from './reflectAction';
+import { makeWalker } from './walker';
 
 export type RebacCheck<R extends string = string> = (
   permix: PermixLike,
@@ -16,8 +13,8 @@ export type RebacCheck<R extends string = string> = (
  * Build the rebac check over the app's schema map: its field maps, bridges,
  * polymorphism and rules, in the one object.
  *
- * A `rel` hop reads the relation field from the resource's model in `map.maps` and lands on the
- * model it leads to, in the same map; a path's polymorphic kinds come from `map.polymorphism`.
+ * A `rel` hop reads the relation field from the resource's model in `schemaMap.fieldMaps` and lands on the
+ * model it leads to, in the same map; a path's polymorphic kinds come from `schemaMap.polymorphismRegistries`.
  * Cross-source `rel` hops cross the map's joined bridges that have no end supplied: the join-key
  * scalar on the record looks the far row up in a `BridgeDictionary` the engine builds from
  * `subject.bridgeData`; a far row absent there denies the walk. `string` delegates (rbac via permix or
@@ -28,15 +25,9 @@ export type RebacCheck<R extends string = string> = (
 export const makeRebacCheck = <R extends string = string>(
   schemaMap: SchemaMap<R>,
   { additionalRules }: CheckOptions = {},
-): RebacCheck<R> & {
-  toCondition: (permix: PermixLike, resource: R, action: string) => RowReflection;
-} => {
+): RebacCheck<R> => {
   const walker = makeWalker(schemaMap, booleanAlgebra, false, additionalRules);
-  const check: RebacCheck<R> = (permix, subject, actionOrRule) =>
-    walker(permix, subject, actionOrRule);
-  const toCondition = (permix: PermixLike, resource: R, action: string) =>
-    reflectAction(checkedMap(schemaMap, resource), permix, resource, action, additionalRules);
-  return Object.assign(check, { toCondition });
+  return (permix, subject, actionOrRule) => walker(permix, subject, actionOrRule);
 };
 
 export type RebacPaths<R extends string = string> = (

@@ -34,7 +34,7 @@ config file shipped on deploy. `validateActionRule` checks a stored rule before 
 | A tenant writes a rule on one record | Yes, can only widen | Parameters per tuple; logic is global | Template-linked policies | Facts per record; logic is global | No | Not built in |
 | Delegation re-checked against its grantor at every use | Yes | No | No | No | No | Not built in |
 | Grant-time check from the same rules | Yes | No | No | No | n/a | No |
-| Lists "what can I read" as a query | 1.0, end of 2026 | Id lists | Experimental | Yes | Yes | Partial evaluation |
+| Lists "what can I read" as a query | [JSON Rules condition for supported policies](#which-rows-can-this-actor-read) | Id lists | Experimental | Yes | Yes | Partial evaluation |
 | Runs in your process | Yes | No | Cedar yes, AVP hosted | No | Service or sidecar | Sidecar or library |
 | Size | A small library you can read | Service | Library and service | Service | Service or sidecar | Sidecar or library |
 
@@ -44,7 +44,7 @@ The full comparison, with sources for every cell and where the others are ahead:
 
 The code is split the same way you can use it:
 
-- **`src/core`**: the algebra, `check`, the permix, entitlements, the grant check and validation. This is the library. It never imports a helper, and a test keeps it that way.
+- **`src/core`**: the algebra, `check`, `paths`, `toCondition`, the permix, entitlements, the grant check and validation. This is the library. It never imports a helper, and a test keeps it that way.
 - **`src/helpers`**: optional building blocks on top of the core. **Delegation** (`delegate`, `capAtRole`, `installPermissions`, `permixOf`, `wellFormedEntitlements`) resolves a token's or integration's permissions from its owner's. **Hydration** (`makeHydrator`) loads a record with the relations a check walks.
 
 Want your own delegation model or your own loading? Skip the helpers and call `check` with a permix you set up and a record you loaded.
@@ -187,7 +187,8 @@ Each entry is a rule set shaped like `permissionRules` (`action → ActionRule`)
 asked for every record the walk reaches. `check` ORs each rule with the schema rule and the record's
 own rule, so it only widens, and it cannot add an action the schema lacks. Each rule is validated
 before it is merged, exactly as a row rule is. `makeRebacPaths` and `makeCanGrantEntitlement`
-take the same option. Validate each rule with `validateActionRule` before the app saves it, giving
+take the same option. Pass it to `makeRebacCondition` too. A rule that needs a record makes
+reflection return `requiresCheck` for ordinary actors. Validate each rule with `validateActionRule` before the app saves it, giving
 the other rule sets that reach the record so a cycle through them is caught:
 
 ```ts
@@ -414,6 +415,12 @@ reported.
 - **The limit bounds the result, not the walk.** More than `limit` admissions (default 20) throws
   `PathLimitError`; stacked diamonds double the count at each layer. A walk that finds few
   admissions costs what a denying `check` costs today.
+
+### Matching rows with `makeRebacCondition`
+
+For a named action, `toCondition(permix, { resource }, action)` describes the rows the actor
+can access. See [which rows can this actor read?](#which-rows-can-this-actor-read) for the
+three calls side by side and how to handle a policy that needs a record.
 
 ## Supplied maps: data the call gives (who is acting, for one)
 
@@ -1223,22 +1230,41 @@ and declare in the map any computed value a rule reads.
 
 ## Which rows can this actor read?
 
-`check.toCondition` holds the actor and action fixed. It uses the same schema and options
-as `check`. You can compare its answer to checking each record directly.
+Build all three functions with the same schema and options. `check` decides whether the
+actor can read one document. `paths` explains how the actor gained access. `toCondition`
+describes which documents the actor can read, so its subject has only a resource.
+
+```ts
+import {
+  makeRebacCheck,
+  makeRebacPaths,
+  makeRebacCondition,
+} from '@inixiative/permissions';
+
+const check = makeRebacCheck(schemaMap, options);
+const paths = makeRebacPaths(schemaMap, options);
+const toCondition = makeRebacCondition(schemaMap, options);
+
+const resource = 'db:Document';
+const action = 'read';
+
+const allowed = check(permix, { resource, record }, action);
+const admissions = paths(permix, { resource, record }, action);
+const result = toCondition(permix, { resource }, action);
+```
+
+`makeRebacCondition` returns a `RebacCondition` function. It takes a named action and
+rejects subjects containing `record` or `bridgeData`. Its result is a `RowReflection`.
+For an exact result, evaluate the condition with JSON Rules. When the policy needs
+each record, use the ordinary check.
 
 ```ts
 import { check as checkRule } from '@inixiative/json-rules';
-import { makeRebacCheck } from '@inixiative/permissions';
 
-const check = makeRebacCheck(schemaMap);
-const resource = 'db:Document';
-const result = check.toCondition(permix, resource, 'read');
-
-const readable = documents.filter(record =>
-  result.kind === 'exact'
-    ? checkRule(result.condition, record) === true
-    : check(permix, { resource, record }, 'read'),
-);
+const readable = documents.filter(record => {
+  if (result.kind === 'requiresCheck') return check(permix, { resource, record }, action);
+  return checkRule(result.condition, record) === true;
+});
 ```
 
 **Use complete, fully hydrated rows from the declared map.** Include every list item and

@@ -1,10 +1,12 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, expect, expectTypeOf, test } from 'bun:test';
 import { check as checkRule, engineGlobals, Operator, toPrisma } from '@inixiative/json-rules';
 import {
   type ActionRule,
   createPermissions,
   type EntitlementEntry,
   makeRebacCheck,
+  makeRebacCondition,
+  makeRebacPaths,
   type PermixLike,
   type Row,
   type SchemaMap,
@@ -85,7 +87,8 @@ const documents = [
 
 const compare = (schemaMap: SchemaMap, actor: PermixLike, rows: Row[], expected: string[]) => {
   const check = makeRebacCheck(schemaMap);
-  const result = check.toCondition(actor, document, 'read');
+  const toCondition = makeRebacCondition(schemaMap);
+  const result = toCondition(actor, { resource: document }, 'read');
   if (result.kind === 'requiresCheck') throw new Error(`${result.path}: ${result.reason}`);
   const admitted = rows.filter((record) => {
     const allowed = check(actor, { resource: document, record }, 'read');
@@ -96,7 +99,42 @@ const compare = (schemaMap: SchemaMap, actor: PermixLike, rows: Row[], expected:
   return result.condition;
 };
 
-describe('check.toCondition', () => {
+describe('makeRebacCondition', () => {
+  test('the three factories share the policy and only the row checks take a record', () => {
+    const schemaMap = schema(null);
+    const options = { additionalRules: () => [{ read: true }] };
+    const check = makeRebacCheck(schemaMap, options);
+    const paths = makeRebacPaths(schemaMap, options);
+    const toCondition = makeRebacCondition(schemaMap, options);
+    const actor = createPermissions();
+    const subject = { resource: document, record: row('a', null) };
+    expect(check).not.toHaveProperty('toCondition');
+    expect(check(actor, subject, 'read')).toBe(true);
+    expect(paths(actor, subject, 'read')).toHaveLength(1);
+    expect(toCondition(actor, { resource: document }, 'read').kind).toBe('requiresCheck');
+  });
+
+  test('reflection rejects a concrete subject, supplied data, and inline rules', () => {
+    const toCondition = makeRebacCondition<typeof document>(schema(null));
+    type Target = Parameters<typeof toCondition>[1];
+    expectTypeOf<Target['resource']>().toEqualTypeOf<typeof document>();
+    expectTypeOf<{ resource: typeof document; record: Row }>().not.toMatchTypeOf<Target>();
+    expectTypeOf<{
+      resource: typeof document;
+      bridgeData: Record<string, Row[]>;
+    }>().not.toMatchTypeOf<Target>();
+    const actor = createPermissions();
+    const subject = { resource: document };
+    for (const extra of [{ record: row('a', null) }, { bridgeData: {} }, { record: undefined }]) {
+      expect(() =>
+        Reflect.apply(toCondition, undefined, [actor, { ...subject, ...extra }, 'read']),
+      ).toThrow(TypeError);
+    }
+    expect(() =>
+      Reflect.apply(toCondition, undefined, [actor, subject, { rule: visible }]),
+    ).toThrow(TypeError);
+  });
+
   test('direct grants and related rows compose with field rules under ambient string defaults', async () => {
     const actor = createPermissions();
     await actor.setup({ resource: space, id: 's1', actions: { read: true } });
@@ -146,7 +184,8 @@ describe('check.toCondition', () => {
 });
 
 const requiresCheck = (schemaMap: SchemaMap, actor: PermixLike, action = 'read') => {
-  const answer = makeRebacCheck(schemaMap).toCondition(actor, document, action);
+  const toCondition = makeRebacCondition(schemaMap);
+  const answer = toCondition(actor, { resource: document }, action);
   expect(answer).toMatchObject({
     kind: 'requiresCheck',
     reason: expect.any(String),
@@ -264,8 +303,8 @@ test('opaque, modified, callback and stored policies decline without executing u
     throw new Error('callback called');
   };
   requiresCheck(schemaMap, { check: unexpected });
-  const extra = makeRebacCheck(schemaMap, { additionalRules: unexpected });
-  expect(extra.toCondition(actor, document, 'read').kind).toBe('requiresCheck');
+  const toCondition = makeRebacCondition(schemaMap, { additionalRules: unexpected });
+  expect(toCondition(actor, { resource: document }, 'read').kind).toBe('requiresCheck');
   const stored = schema(inSpace);
   stored.fieldMaps.db = {
     models: { ...models, Space: { fields: { id: text, permissionRules: text } } },
@@ -288,7 +327,8 @@ test('reserved names and incomplete id metadata refuse, superadmin still bypasse
   requiresCheck(schemaMap, actor);
   actor.setSuperadmin(true);
   compare(schemaMap, actor, [row('a', null)], ['a']);
-  expect(() => makeRebacCheck(schemaMap).toCondition(actor, 'db:Missing', 'read')).toThrow();
+  const toCondition = makeRebacCondition(schemaMap);
+  expect(() => toCondition(actor, { resource: 'db:Missing' }, 'read')).toThrow();
 });
 
 test('empty groups, configured keys, and refusal of keys parsed as paths', async () => {
@@ -426,9 +466,11 @@ test('a grant-only lookup needs no relation expansion for an unused deep model',
       },
     ]),
   );
-  const check = makeRebacCheck<string>({ fieldMaps: { db: { models: chain } }, permissions: {} });
+  const schemaMap: SchemaMap = { fieldMaps: { db: { models: chain } }, permissions: {} };
+  const check = makeRebacCheck(schemaMap);
+  const toCondition = makeRebacCondition(schemaMap);
   const actor = createPermissions();
-  expect(check.toCondition(actor, 'db:Layer0', 'read')).toEqual({
+  expect(toCondition(actor, { resource: 'db:Layer0' }, 'read')).toEqual({
     kind: 'exact',
     condition: false,
   });
@@ -444,8 +486,11 @@ test('a grant-only lookup needs no relation expansion for an unused deep model',
   );
   const record = { id: 'x', spaceId: 'y', space: { id: 'y', spaceId: null, space: null } };
   expect(check(actor, { resource: 'db:Layer0', record }, 'read')).toBe(true);
-  const result = check.toCondition(actor, 'db:Layer0', 'read');
+  const result = toCondition(actor, { resource: 'db:Layer0' }, 'read');
   expect(result.kind === 'exact' && checkRule(result.condition, record) === true).toBe(true);
   actor.setSuperadmin(true);
-  expect(check.toCondition(actor, 'db:Layer0', 'read')).toEqual({ kind: 'exact', condition: true });
+  expect(toCondition(actor, { resource: 'db:Layer0' }, 'read')).toEqual({
+    kind: 'exact',
+    condition: true,
+  });
 });
