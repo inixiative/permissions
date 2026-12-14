@@ -494,3 +494,42 @@ test('a grant-only lookup needs no relation expansion for an unused deep model',
     condition: true,
   });
 });
+
+test('a delegated grant reads unrelated rows only once per reflection', async () => {
+  const actor = createPermissions();
+  await actor.setup([
+    { resource: document, id: 'a', actions: { manage: true } },
+    ...Array.from({ length: 2100 }, (_, i) => ({
+      resource: space,
+      id: String(i),
+      actions: { read: true },
+    })),
+  ]);
+  const delegated = schema('edit');
+  delegated.permissions[document] = {
+    actions: {
+      read: 'edit',
+      edit: 'publish',
+      publish: 'manage',
+      manage: null,
+    },
+  };
+  expect(compare(delegated, actor, documents, ['a'])).toEqual(
+    compare(schema('manage'), actor, documents, ['a']),
+  );
+});
+
+test('reflection folds repeated clauses and nested groups without crossing a list boundary', () => {
+  const actor = createPermissions();
+  const published = { rule: visible };
+  const first = { rule: { field: 'id', operator: Operator.equals, value: 'a' } };
+  const last = { rule: { field: 'id', operator: Operator.equals, value: 'f' } };
+  const nested = schema({ any: [first, { any: [published, first, last] }, false] });
+  const flat = schema({ any: [first, published, last] });
+  const ids = ['a', 'c', 'e', 'f'];
+  expect(compare(nested, actor, documents, ids)).toEqual(compare(flat, actor, documents, ids));
+  const overlap = schema({ all: [published, { all: [last, published] }] });
+  expect(compare(overlap, actor, documents, ['f'])).toEqual(
+    compare(schema({ all: [published, last] }), actor, documents, ['f']),
+  );
+});

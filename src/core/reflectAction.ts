@@ -4,6 +4,7 @@ import {
   Operator,
   prefixConditionFields,
 } from '@inixiative/json-rules';
+import { uniqBy } from 'lodash-es';
 import { entitlementsForAction } from './entitled';
 import { permixId } from './identity';
 import { interpretAction } from './interpretAction';
@@ -45,20 +46,28 @@ const refuse = (path: string, reason: string): never => {
 const exact = { caseInsensitive: false, fuzzy: false } as const;
 const segment = (name: string) =>
   dottedPath.test(name) && !name.includes('.') && !(name in Object.prototype);
-const all = (terms: Condition[]): Condition => {
-  if (terms.includes(false)) return false;
-  const rest = terms.filter((term) => term !== true);
-  return rest.length < 2 ? (rest[0] ?? true) : { all: rest };
-};
-const any = (terms: Condition[]): Condition => {
-  if (terms.includes(true)) return true;
-  const rest = terms.filter((term) => term !== false);
-  return rest.length < 2 ? (rest[0] ?? false) : { any: rest };
+const group = (kind: 'all' | 'any', terms: Condition[]): Condition => {
+  const unit = kind === 'all';
+  if (terms.includes(!unit)) return !unit;
+  const flat = terms.flatMap((term): Condition[] => {
+    if (typeof term === 'boolean') return [];
+    if (kind === 'all' && 'all' in term) return term.all;
+    if (kind === 'any' && 'any' in term) return term.any;
+    return [term];
+  });
+  if (flat.length < 2) return flat[0] ?? unit;
+  const unique = uniqBy(flat, (term) => JSON.stringify(term));
+  if (unique.length === 1) return unique[0];
+  return unit ? { all: unique } : { any: unique };
 };
 const conditions = {
   unit: true,
   none: false,
-  any: (branches: Iterable<() => Condition>) => any(Array.from(branches, (read) => read())),
+  any: (branches: Iterable<() => Condition>) =>
+    group(
+      'any',
+      Array.from(branches, (read) => read()),
+    ),
 };
 
 type Position = {
@@ -115,7 +124,7 @@ export const reflectAction = (
     if ('all' in rule || 'any' in rule) {
       const terms = 'all' in rule ? rule.all : rule.any;
       spend(pos, terms.length);
-      return 'all' in rule ? all(terms.map(child)) : any(terms.map(child));
+      return group('all' in rule ? 'all' : 'any', terms.map(child));
     }
     if (
       !('operator' in rule && 'field' in rule && typeof rule.field === 'string' && 'value' in rule)
@@ -198,21 +207,19 @@ export const reflectAction = (
           whyWhereLeavesLensAtRow(schemaMap, lensesAtRow(schemaMap, at.resource, at.under), where)))
     )
       return refuse(path, 'entitlement outside the lens');
-    return all([
+    return group('all', [
       anchored,
       where === undefined ? true : predicate(pos, where),
       named({ ...pos, actor: owner, path: `${path}.owner`, depth: pos.depth + 1 }, action),
     ]);
   };
 
-  const grants = (pos: Position, action: string, table: Record<string, ActionState>): Condition => {
-    const {
-      path,
-      actor,
-      at: { resource },
-    } = pos;
-    const ids: string[] = [];
-    const prefix = `${resource}:`;
+  const indexed = new Map<Record<string, ActionState>, Map<string, string[]>>();
+  const grantIds = (pos: Position, table: Record<string, ActionState>) => {
+    const cached = indexed.get(table);
+    if (cached) return cached;
+    const { path } = pos;
+    const ids = new Map<string, string[]>();
     if (Object.getPrototypeOf(table) !== Object.prototype)
       return refuse(path, 'unsupported grant table');
     for (const name in table) {
@@ -222,13 +229,32 @@ export const reflectAction = (
         spend(pos, textCost(key));
         if (typeof actions[key] !== 'boolean') return refuse(path, 'dynamic grant');
       }
-      if (!name.startsWith(prefix)) continue;
-      const value = name.slice(prefix.length);
+      const separator = name.indexOf(':', name.indexOf(':') + 1);
+      if (separator < 0) continue;
+      const resource = name.slice(0, separator);
+      const value = name.slice(separator + 1);
       if (!value) return refuse(path, 'empty grant key');
-      ids.push(value);
+      const keys = ids.get(resource);
+      if (keys) keys.push(value);
+      else ids.set(resource, [value]);
     }
+    indexed.set(table, ids);
+    return ids;
+  };
+
+  const grants = (pos: Position, action: string, table: Record<string, ActionState>): Condition => {
+    const {
+      actor,
+      at: { resource },
+    } = pos;
+    if (resource.indexOf(':') !== resource.lastIndexOf(':'))
+      return refuse(pos.path, 'ambiguous resource key');
+    const ids = grantIds(pos, table).get(resource) ?? [];
     if (actor.check(resource, action)) return true;
-    const value = ids.filter((key) => actor.check(resource, action, key));
+    const value = ids.filter((key) => {
+      spend(pos, textCost(key));
+      return actor.check(resource, action, key);
+    });
     return value.length > 0 && { field: id, operator: Operator.in, value, ...exact };
   };
 
@@ -260,7 +286,10 @@ export const reflectAction = (
           spend(pos, 1 + held.length);
           return held;
         });
-        return any(entries.map((entry) => entitlement(pos, action, entry)));
+        return group(
+          'any',
+          entries.map((entry) => entitlement(pos, action, entry)),
+        );
       },
     );
     active.delete(key);
@@ -275,15 +304,17 @@ export const reflectAction = (
       algebra: conditions,
       group: (kind, rules) => {
         spend(pos, rules.length);
-        const terms = rules.map((child) => read(next, child));
-        return kind === 'any' ? any(terms) : all(terms);
+        return group(
+          kind,
+          rules.map((child) => read(next, child)),
+        );
       },
       action: (name) => named({ ...next, path: `${path}.${name}` }, name),
       condition: (rule) => predicate(next, rule),
       related: ({ rel, action }) => {
         const target = follow(pos, rel);
         const child = named({ ...target, path: `${target.path}.${action}` }, action);
-        return all([
+        return group('all', [
           { field: `${rel}.${id}`, operator: Operator.exists },
           prefixConditionFields(child, rel),
         ]);

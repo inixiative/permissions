@@ -1258,6 +1258,11 @@ rejects subjects containing `record` or `bridgeData`. Its result is a `RowReflec
 For an exact result, evaluate the condition with JSON Rules. When the policy needs
 each record, use the ordinary check.
 
+Reflection indexes each actor's grants once per call. It flattens nested groups of the
+same kind and drops duplicate tests. Separate list checks stay separate because two
+different members can satisfy them. Every branch must still be safe to reflect, even
+when another branch is always true.
+
 ```ts
 import { check as checkRule } from '@inixiative/json-rules';
 
