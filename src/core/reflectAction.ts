@@ -222,6 +222,8 @@ export const reflectAction = (
     const ids = new Map<string, string[]>();
     if (Object.getPrototypeOf(table) !== Object.prototype)
       return refuse(path, 'unsupported grant table');
+    let prefix = '';
+    let bucket: string[] | undefined;
     for (const name in table) {
       spend(pos, textCost(name));
       const actions = table[name];
@@ -229,13 +231,15 @@ export const reflectAction = (
         spend(pos, textCost(key));
         if (typeof actions[key] !== 'boolean') return refuse(path, 'dynamic grant');
       }
-      const separator = name.indexOf(':', name.indexOf(':') + 1);
-      if (separator < 0) continue;
-      const resource = name.slice(0, separator);
-      const value = name.slice(separator + 1);
-      const keys = ids.get(resource);
-      if (keys) keys.push(value);
-      else ids.set(resource, [value]);
+      // Adjacent grants usually share a map and model. IDs may themselves contain colons.
+      if (!bucket || !name.startsWith(prefix)) {
+        const separator = name.indexOf(':', name.indexOf(':') + 1);
+        if (separator < 0) continue;
+        prefix = name.slice(0, separator + 1);
+        bucket = ids.get(prefix) ?? [];
+        ids.set(prefix, bucket);
+      }
+      bucket.push(name.slice(prefix.length));
     }
     indexed.set(table, ids);
     return ids;
@@ -248,8 +252,9 @@ export const reflectAction = (
     } = pos;
     if (resource.indexOf(':') !== resource.lastIndexOf(':'))
       return refuse(pos.path, 'ambiguous resource key');
-    const ids = grantIds(pos, table).get(resource) ?? [];
-    if (Object.hasOwn(table, resource + ':')) return refuse(pos.path, 'empty grant key');
+    const prefix = resource + ':';
+    const ids = grantIds(pos, table).get(prefix) ?? [];
+    if (Object.hasOwn(table, prefix)) return refuse(pos.path, 'empty grant key');
     if (actor.check(resource, action)) return true;
     const value = ids.filter((key) => {
       spend(pos, textCost(key));

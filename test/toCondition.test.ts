@@ -538,9 +538,18 @@ test('unrelated empty suffixes do not disable reflection and colons in row IDs s
   const actor = createPermissions();
   await actor.setup([
     { resource: document, id: 'org:1', actions: { read: true } },
+    { resource: 'db:Documents', id: '1', actions: { read: true } },
     { resource: 'db:Other:', actions: { read: true } },
+    { resource: document, id: 'org:2', actions: { read: true } },
+    { resource: space, actions: { read: true } },
+    { resource: document, id: 'org:3', actions: { read: true } },
   ]);
-  compare(schema(null), actor, [{ id: 'org:1' }, { id: '1' }], ['org:1']);
+  compare(
+    schema(null),
+    actor,
+    ['org:1', '1', 'org:2', 'org:3'].map((id) => ({ id })),
+    ['org:1', 'org:2', 'org:3'],
+  );
 });
 
 test('unqualified resources cannot silently reflect a scoped grant as false', async () => {
