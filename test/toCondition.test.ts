@@ -533,3 +533,19 @@ test('reflection folds repeated clauses and nested groups without crossing a lis
     compare(schema({ all: [published, last] }), actor, documents, ['f']),
   );
 });
+
+test('unrelated empty suffixes do not disable reflection and colons in row IDs survive', async () => {
+  const actor = createPermissions();
+  await actor.setup([
+    { resource: document, id: 'org:1', actions: { read: true } },
+    { resource: 'db:Other:', actions: { read: true } },
+  ]);
+  compare(schema(null), actor, [{ id: 'org:1' }, { id: '1' }], ['org:1']);
+});
+
+test('unqualified resources cannot silently reflect a scoped grant as false', async () => {
+  const actor = createPermissions();
+  await actor.setup([{ resource: 'Document', id: 'a', actions: { read: true } }]);
+  const reflect = makeRebacCondition(schema(null));
+  expect(() => reflect(actor, { resource: 'Document' }, 'read')).toThrow();
+});

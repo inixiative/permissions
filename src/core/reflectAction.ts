@@ -233,7 +233,6 @@ export const reflectAction = (
       if (separator < 0) continue;
       const resource = name.slice(0, separator);
       const value = name.slice(separator + 1);
-      if (!value) return refuse(path, 'empty grant key');
       const keys = ids.get(resource);
       if (keys) keys.push(value);
       else ids.set(resource, [value]);
@@ -250,6 +249,7 @@ export const reflectAction = (
     if (resource.indexOf(':') !== resource.lastIndexOf(':'))
       return refuse(pos.path, 'ambiguous resource key');
     const ids = grantIds(pos, table).get(resource) ?? [];
+    if (Object.hasOwn(table, resource + ':')) return refuse(pos.path, 'empty grant key');
     if (actor.check(resource, action)) return true;
     const value = ids.filter((key) => {
       spend(pos, textCost(key));
