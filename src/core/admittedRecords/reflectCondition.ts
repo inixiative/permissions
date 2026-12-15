@@ -4,7 +4,6 @@ import {
   type Condition,
   ConditionShape,
   conditionShape,
-  getConditionShapeKeys,
   mapCondition,
   Operator,
   orCondition,
@@ -22,13 +21,15 @@ import {
 } from './context';
 import { isPlainDataArray, isPlainDataObject, isPlainStringArray } from './plainData';
 
-const DYNAMIC_FIELD_KEYS = new Set(['path', 'bind', 'bindOptional', 'offset', 'coerceType']);
-const { required: FIELD_REQUIRED_KEYS, optional: FIELD_OPTIONAL_KEYS } = getConditionShapeKeys(
-  ConditionShape.field,
-);
-const LITERAL_FIELD_KEYS = new Set(
-  [...FIELD_REQUIRED_KEYS, ...FIELD_OPTIONAL_KEYS].filter((key) => !DYNAMIC_FIELD_KEYS.has(key)),
-);
+// why: allowlist (not denylist) so any future json-rules Rule key fails closed to requiresCheck.
+const REFLECTED_FIELD_KEYS = new Set([
+  'field',
+  'operator',
+  'value',
+  'error',
+  'caseInsensitive',
+  'fuzzy',
+]);
 
 export const requiredScalarTypeOfColumn = (
   context: ReflectionContext,
@@ -87,7 +88,7 @@ export const reflectCondition = (
         return node;
       }
       if (shape !== ConditionShape.field) return refuse(here.path, 'expected a literal comparison');
-      if (!isPlainDataObject(original, (key) => LITERAL_FIELD_KEYS.has(key)))
+      if (!isPlainDataObject(original, (key) => REFLECTED_FIELD_KEYS.has(key)))
         return refuse(here.path, 'unsupported comparison options');
       if ('error' in original && typeof original.error !== 'string')
         return refuse(here.path, 'unsupported rule metadata');
