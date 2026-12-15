@@ -1,10 +1,12 @@
 import { type FieldMap, hasColumn } from '@inixiative/field-map';
 import {
+  ArrayOperator,
   type Condition,
   endpointKey,
   type LensNarrowing,
   type LensPathResolution,
   parseEndpointKey,
+  parseScopeRef,
   pathSegments,
   relationTargetOf,
   stitchFieldMaps,
@@ -32,6 +34,7 @@ import {
   modelOfResource,
 } from './resourceNames';
 import type { ResolvedSchemaMap, SchemaMap } from './schemaMap';
+import { prepareListItemRule } from './scopeToCurrentElement';
 import {
   followedToOnesOfSupplied,
   stitchedSuppliedSet,
@@ -46,11 +49,34 @@ import type { ActionRule } from './types';
 /** Chains of at most `depth` relations; a row's lens (one kind per polymorphic model) is reported over `report`, refused over `refuse`. */
 export const relationLensLimits = { depth: 20, report: 1_000, refuse: 10_000 };
 
-/** Where a walk stands under a list item: the list (`resource.field`), and the declared path walked so far. */
+/** Outer record in scope for `$$.` inside a `ListCheck`'s own `condition` (cleared on action or `{ rel }` hops). */
+export type ListOuterScope = {
+  resource: string;
+  toOnePrefix: readonly string[];
+  listField: string;
+};
+
+/** Where a walk stands under a list item: the list (`resource.field`), the declared path walked so far, and any lexical outer scope. */
 export type PositionUnderListItem = {
   list: string;
   listRelation: ListRelation;
   prefix: readonly string[];
+  outer?: ListOuterScope;
+};
+
+/** Strip any lexical outer scope when leaving a list arm's own `condition` (action delegation or `{ rel, action }` hop). */
+export const withoutOuterScope = (under: PositionUnderListItem): PositionUnderListItem =>
+  under.outer === undefined
+    ? under
+    : { list: under.list, listRelation: under.listRelation, prefix: under.prefix };
+
+/** Walked non-supplied `ListCheck.rel` (optional to-one prefix + declared list field + item position). */
+export type WalkedListPath = {
+  hostResource: string;
+  toOnePrefix: readonly string[];
+  listField: string;
+  listRelation: ListRelation;
+  under: PositionUnderListItem;
 };
 
 /** The lenses a read is judged in at one row: `rule` holds the supplied maps (a `{ rule }`), `lens` does not (a `where`, a path). */
@@ -218,20 +244,61 @@ export const lensesAtRow = (
   return { resource, lens: lenses?.lens ?? null, rule: lenses?.rule ?? null };
 };
 
-/** The lenses at an item of `resource.field`, or null when `field` is not a declared list (`/// @permissions(down: [...])`). */
+/** Walk a non-supplied `ListCheck.rel` (either `list` or `toOne.path.list`), or why its prefix/list is invalid. */
+export const walkListPath = (
+  schemaMap: ResolvedSchemaMap,
+  resource: string,
+  rel: string,
+): WalkedListPath | { code: 'relation' | 'down'; message: string } => {
+  const segments = rel.split('.');
+  if (rel === '' || segments.some((segment) => segment === ''))
+    return {
+      code: 'relation',
+      message: `\`${resource}\` has no list path \`${rel}\``,
+    };
+  const listField = segments.at(-1) as string;
+  const toOnePrefix = segments.slice(0, -1);
+  let hostResource = resource;
+  if (toOnePrefix.length > 0) {
+    const prefixPath = toOnePrefix.join('.');
+    const problem = whyRelationPathCannotBeWalked(
+      schemaMap,
+      lensesAtRow(schemaMap, resource),
+      prefixPath,
+    );
+    if (problem)
+      return {
+        code: problem.code === 'down' ? 'down' : 'relation',
+        message: problem.message,
+      };
+    for (const segment of toOnePrefix) {
+      hostResource = (relationOf(schemaMap, hostResource, segment) as Relation).resource;
+    }
+  }
+  const listRelation = listOf(schemaMap, hostResource, listField);
+  if (!listRelation)
+    return {
+      code: 'down',
+      message: `\`${hostResource}.${listField}\` is not a declared list: mark the list field \`/// @permissions(down: [...])\``,
+    };
+  const under: PositionUnderListItem = {
+    list: `${hostResource}.${listField}`,
+    listRelation,
+    prefix: [],
+    outer: { resource, toOnePrefix, listField },
+  };
+  return { hostResource, toOnePrefix, listField, listRelation, under };
+};
+
+/** The lenses at an item of `resource.rel` (`list` or `toOne.path.list`), or null when invalid or undeclared. */
 export const lensesAtListItem = (
   schemaMap: SchemaMap,
   resource: string,
-  field: string,
+  rel: string,
 ): LensesAtRow | null => {
-  const listRelation = listOf(resolvedSchemaMap(schemaMap), resource, field);
-  return listRelation
-    ? lensesAtRow(resolvedSchemaMap(schemaMap), listRelation.resource, {
-        list: `${resource}.${field}`,
-        listRelation,
-        prefix: [],
-      })
-    : null;
+  const walked = walkListPath(resolvedSchemaMap(schemaMap), resource, rel);
+  if ('code' in walked) return null;
+  return lensesAtRow(resolvedSchemaMap(schemaMap), walked.listRelation.resource, walked.under);
 };
 
 const messageForPathIntoRelationList = (
@@ -341,6 +408,79 @@ const codesForRuleNotFittingField = new Set(['operator_kind_mismatch', 'value_no
 export const issueRefusesTheRead = (issue: ValidationIssue): boolean =>
   !codesForRuleNotFittingField.has(issue.code);
 
+const spliceListRelationTree = (
+  relations: SpelledRelationTree,
+  toOnePrefix: readonly string[],
+  listField: string,
+  itemRelations: SpelledRelationTree,
+): SpelledRelationTree => {
+  if (toOnePrefix.length === 0) return { ...relations, [listField]: { relations: itemRelations } };
+  const [head, ...rest] = toOnePrefix as [string, ...string[]];
+  const next = (relations[head]?.relations ?? {}) as SpelledRelationTree;
+  return {
+    ...relations,
+    [head]: {
+      ...relations[head],
+      relations: spliceListRelationTree(next, rest, listField, itemRelations),
+    },
+  };
+};
+
+// Combined two-scope lens (outer crossing record -> list item) built once per (outer, rel) for validating `$$.` refs.
+const twoScopeRuleLensForListItem = (
+  schemaMap: ResolvedSchemaMap,
+  at: LensesAtRow,
+  outer: ListOuterScope,
+): LensNarrowing | null => {
+  const outerLens = lensesAtRow(schemaMap, outer.resource).lens;
+  if (!outerLens || !at.rule) return null;
+  const rel = [...outer.toOnePrefix, outer.listField].join('.');
+  const cacheKey = `outer\u0000${outer.resource}\u0000${rel}`;
+  const { lenses } = indexMap(schemaMap);
+  if (!lenses.has(cacheKey)) {
+    const { mapName, modelName: model } = mapAndModelNamed(outer.resource);
+    const outerRelations = (outerLens.root?.relations ?? {}) as SpelledRelationTree;
+    const itemRelations = (at.rule.root?.relations ?? {}) as SpelledRelationTree;
+    lenses.set(cacheKey, {
+      parent: { ...stitchFieldMaps(suppliedSetAt(schemaMap, at.resource)), mapName, model },
+      root: {
+        relations: spliceListRelationTree(
+          outerRelations,
+          outer.toOnePrefix,
+          outer.listField,
+          itemRelations,
+        ),
+      },
+    });
+  }
+  return lenses.get(cacheKey) ?? null;
+};
+
+const formatLensMiss = (
+  schemaMap: ResolvedSchemaMap,
+  at: LensesAtRow,
+  lens: LensNarrowing,
+  rawPath: string,
+  path: string,
+  mode: 'rule' | 'where' | 'outer',
+  resolution: LensPathResolution = walkLensPath(lens, rawPath),
+): ValidationIssue => {
+  const head = pathSegments(rawPath)[0] ?? '';
+  const { mapName: prefix } = parseEndpointKey(head, '');
+  if (isSuppliedMap(schemaMap, prefix))
+    return {
+      path,
+      code: 'lens',
+      message:
+        mode === 'outer'
+          ? `\`$$.${rawPath}\`: supplied rows are read on the item without \`$$.\``
+          : mode === 'where'
+            ? `\`${rawPath}\`: a \`where\` reads the record alone; supplied rows are not on it`
+            : whyPathLeavesSuppliedRows(schemaMap, at.resource, rawPath),
+    };
+  return { path, ...whyPathLeavesLens(schemaMap, at, rawPath, resolution) };
+};
+
 /** Every path a condition reads at `at` outside the lens, and every operator or enum value that does not fit its field. */
 export const issuesForReadsOutsideLens = (
   schemaMap: ResolvedSchemaMap,
@@ -351,24 +491,49 @@ export const issuesForReadsOutsideLens = (
 ): ValidationIssue[] => {
   const lens = supplied ? at.rule : at.lens;
   if (!lens) return [];
+  const outer = supplied ? at.under?.outer : undefined;
+  const prepared = outer ? prepareListItemRule(condition) : null;
+  if (outer && prepared && prepared.outerPaths.length > 0) {
+    const outerAt = lensesAtRow(schemaMap, outer.resource);
+    const combined = twoScopeRuleLensForListItem(schemaMap, at, outer);
+    if (!outerAt.lens || !combined)
+      return [{ path, code: 'lens', message: `\`${outer.resource}\` has no lens for \`$$.\`` }];
+    const outerIssues: ValidationIssue[] = [];
+    const reportedOuterRefs = new Set<string>();
+    // why: validate `$$.` refs against outer's unmodified lens first so a rule cannot re-enter the list via `$$.`
+    // or read supplied models through `$$.` (supplied models belong on the item without `$$.`).
+    for (const outerPath of prepared.outerPaths) {
+      const resolution = walkLensPath(outerAt.lens, outerPath);
+      if (resolution.outcome !== 'resolved') {
+        reportedOuterRefs.add(`$$.${outerPath}`);
+        outerIssues.push(
+          formatLensMiss(schemaMap, outerAt, outerAt.lens, outerPath, path, 'outer', resolution),
+        );
+      }
+    }
+    const wrapped: Condition = {
+      field: [...outer.toOnePrefix, outer.listField].join('.'),
+      arrayOperator: ArrayOperator.any,
+      condition: prepared.scoped,
+    };
+    const combinedIssues = validateRuleInLens(wrapped, combined).errors.flatMap((issue) => {
+      if (reportedOuterRefs.has(issue.path)) return [];
+      if (codesForRuleNotFittingField.has(issue.code))
+        return [{ path, code: issue.code, message: issue.message }];
+      if (!codesForPathOutsideLens.has(issue.code)) return [];
+      const parsed = parseScopeRef(issue.path);
+      if (parsed && parsed.depth >= 2) return [{ path, code: 'lens', message: issue.message }];
+      const itemPath = parsed ? parsed.path : issue.path;
+      return [formatLensMiss(schemaMap, at, lens, itemPath, path, 'rule')];
+    });
+    return [...outerIssues, ...combinedIssues];
+  }
+  const mode = supplied ? 'rule' : 'where';
   return validateRuleInLens(condition, lens).errors.flatMap((issue) => {
     if (codesForRuleNotFittingField.has(issue.code))
       return [{ path, code: issue.code, message: issue.message }];
     if (!codesForPathOutsideLens.has(issue.code)) return [];
-    const resolution = walkLensPath(lens, issue.path);
-    const head = pathSegments(issue.path)[0] ?? '';
-    const { mapName: prefix } = parseEndpointKey(head, '');
-    if (isSuppliedMap(schemaMap, prefix))
-      return [
-        {
-          path,
-          code: 'lens',
-          message: !supplied
-            ? `\`${issue.path}\`: a \`where\` reads the record alone; supplied rows are not on it`
-            : whyPathLeavesSuppliedRows(schemaMap, at.resource, issue.path),
-        },
-      ];
-    return [{ path, ...whyPathLeavesLens(schemaMap, at, issue.path, resolution) }];
+    return [formatLensMiss(schemaMap, at, lens, issue.path, path, mode)];
   });
 };
 

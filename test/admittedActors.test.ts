@@ -1440,4 +1440,98 @@ describe('makeRebacAdmittedActors', () => {
       ),
     ).toThrow(ReflectionRefusal);
   });
+
+  test('dotted ListCheck.rel and lexical $$. outer-scope references fold and flip cleanly in admittedActors', () => {
+    const space = { id: 's1', organizationId: 'o1', organization: { id: 'o1', slug: 'acme' } };
+    const matchingGrant = {
+      id: 'g1',
+      contactId: 'c1',
+      spaceId: 's1',
+      expiresAt: new Date('2026-12-20T00:00:00Z'),
+      space,
+    };
+    const contact = {
+      id: 'c1',
+      integrationId: 'int-42',
+      spaceId: 's1',
+      grants: [matchingGrant],
+    };
+
+    // 1. Correlated $$. check between item and outer record folds concretely
+    const correlated = admittedActors(
+      { resource: 'db:Contact', record: contact },
+      {
+        rel: 'grants',
+        arrayOperator: 'any',
+        condition: {
+          all: [
+            {
+              rule: {
+                all: [
+                  { field: 'spaceId', operator: Operator.exists },
+                  { field: 'spaceId', operator: Operator.equals, path: '$$.spaceId' },
+                ],
+              },
+            },
+            { rel: 'space', action: 'own' },
+          ],
+        },
+      },
+    );
+    expect(correlated.requirement).toEqual({
+      grant: { resource: 'db:Space', action: 'own', id: 's1' },
+    });
+
+    // Non-matching outer spaceId folds to false
+    const mismatched = admittedActors(
+      { resource: 'db:Contact', record: { ...contact, spaceId: 's-other' } },
+      {
+        rel: 'grants',
+        arrayOperator: 'any',
+        condition: {
+          all: [
+            {
+              rule: {
+                all: [
+                  { field: 'spaceId', operator: Operator.exists },
+                  { field: 'spaceId', operator: Operator.equals, path: '$$.spaceId' },
+                ],
+              },
+            },
+            { rel: 'space', action: 'own' },
+          ],
+        },
+      },
+    );
+    expect(mismatched).toEqual({ requirement: false, entitlementCandidates: [] });
+
+    // 2. Outer $$. field flipped against an omitted supplied path
+    const outerFlip = admittedActors(
+      { resource: 'db:Contact', record: contact },
+      {
+        rel: 'grants',
+        arrayOperator: 'any',
+        condition: {
+          rule: {
+            all: [
+              { field: '$$.integrationId', operator: Operator.exists },
+              {
+                field: '$$.integrationId',
+                operator: Operator.equals,
+                path: 'actor:Token.integrationId',
+              },
+            ],
+          },
+        },
+      },
+    );
+    expect(outerFlip.requirement).toEqual({
+      rule: {
+        field: 'actor:Token.integrationId',
+        operator: Operator.equals,
+        value: 'int-42',
+        caseInsensitive: false,
+      },
+    });
+  });
 });

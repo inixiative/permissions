@@ -325,7 +325,7 @@ A `{ rel, action }` walk is to-one and never crosses a list. A rule that turns o
 'db:Conversation': {
   actions: {
     isParticipant: {
-      rel: 'participants', //   one list relation of this resource, no dots
+      rel: 'participants', //   a declared list relation (or toOne.path.list)
       arrayOperator: 'any', //  the only operator
       condition: { //           an ActionRule, judged on each item as the item's own resource
         all: [
@@ -345,8 +345,10 @@ A `{ rel, action }` walk is to-one and never crosses a list. A rule that turns o
 
 The arm passes when `condition` passes on some item. Inside `condition` a string is an action on
 the item's resource, `rel` walks from the item, and `{ rule }` reads the item, so the item's model
-is a resource in the map (it needs no actions of its own). A record below the list reaches it by
-delegating, as `db:Message.read` does; `rel` in the arm is the list field alone.
+is a resource in the map (it needs no actions of its own). A record below the list can delegate to
+its parent (`db:Message.read`), or walk a followed to-one prefix directly into the list
+(`rel: 'artifact.artifactEffectivePermissions'`) when `condition` also compares against the outer
+record via `$$.`.
 
 **When to reach for it.** Whenever access to a record turns on one of its child rows, and the
 record holds no key to walk up:
@@ -407,6 +409,18 @@ crossed.
   never backtracks into the record it came from.
 - **One jump in the engine too.** An item's view holds no list, so a list arm met under an item
   finds nothing whatever the record holds, and a bridge hop under an item denies.
+- **To-one prefixes and outer-record `$$.` references.** A list arm's `rel` may walk followed to-one
+  relations before the declared list (`{ rel: 'artifact.artifactEffectivePermissions', arrayOperator:
+  'any', condition }`), because hydration already loads declared lists onto every followed parent.
+  A `{ rule }` lexically inside `condition` may read columns or followed to-one relations of the
+  outer record via json-rules' `$$.` prefix (`{ field: 'artifactPermission.fromVersion',
+  operator: 'lessThanEquals', path: '$$.version' }`), while bare paths continue to read the list
+  item and its supplied rows (`actor:Clock.now`). `$$.` is strictly lexical — it never crosses an
+  action name or `{ rel, action }` hop, cannot re-enter a list or read supplied rows, and is
+  validated against the outer record's lens by `validateSchemaMap` and at runtime. Because
+  `toPrisma`/`toSql` cannot compile `$$.`, `makeRebacAdmittedRecords` refuses rules containing `$$.`
+  with `ReflectionRefusal('unsupported_condition')` (dotted list prefixes without `$$.` reflect and
+  compile normally).
 - **A column an item does not carry fails.** A rule over a column the item came back without (a
   `select`, a projection) never passes: a rule names the value that is there
   (`status equals 'active'`), with `exists` beside any comparison with a path, and a null check
@@ -1322,9 +1336,11 @@ and declare in the map any computed value a rule reads.
   `where`, for an app that validates a row before saving it.
 - `lensesAtRow(schemaMap, resource)` returns the json-rules lenses a read is judged in at one row: `rule`
   (with the supplied models its resource is given, `actor:Acting` and `actor:<Model>`) for a `{ rule }`, `lens` for a `where` or a path. `lensesAtListItem(schemaMap,
-  resource, field)` returns them at an item of a declared list (what its `down` paths load), or
-  null when `field` is not a declared list. An editor authors rules in them, so it offers exactly
-  what `validateSchemaMap` accepts (rules-builder's permission builder does).
+  resource, rel)` returns them at an item of a declared list — either a list field on `resource` or
+  a followed to-one prefix ending in a declared list (`artifact.artifactEffectivePermissions`),
+  carrying the outer scope for `$$.` — or null when invalid or not declared. An editor authors rules
+  in them, so it offers exactly what `validateSchemaMap` accepts (rules-builder's permission builder
+  does).
 - `relationHopsFrom(schemaMap, at, walked?)` returns the segments a `{ rel }` may take next from the
   row `at` (a `lensesAtRow` or `lensesAtListItem` result) after the dotted `walked` path: each
   followed to-one relation and bridge whose walk `validateSchemaMap` accepts, with the resource it

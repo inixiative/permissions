@@ -143,6 +143,7 @@ export const makeRebacAdmittedActors = <R extends string = string>(
           schemaMap: walk.schemaMap,
           isKnownPath: isKnown(walk),
           knownRow,
+          ...(walk.under?.outer && walk.outerRecord ? { outerRow: walk.outerRecord } : {}),
           path: resource,
           resource,
         });

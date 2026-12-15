@@ -6,8 +6,9 @@ import {
   orCondition,
   pathSegments,
 } from '@inixiative/json-rules';
-import { reflectCondition, scopeToCurrentElement, stripCurrentScope } from '../reflectCondition';
+import { reflectCondition, stripCurrentScope } from '../reflectCondition';
 import type { ResolvedSchemaMap } from '../schemaMap';
+import { scopeToCurrentElement } from '../scopeToCurrentElement';
 import { suppliedPathGiven } from '../supplied';
 import type { ActionRule, ListCheck, Row } from '../types';
 import type { ActorRequirement } from './requirementAlgebra';

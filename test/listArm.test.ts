@@ -535,7 +535,11 @@ describe('validateActionRule: the arm’s shape', () => {
   });
 
   test('one list, a condition, nothing else', () => {
-    expect(validateActionRule(arm({ rel: 'conversation.participants' })).ok).toBe(false);
+    expect(validateActionRule(arm({ rel: 'conversation.participants' })).ok).toBe(true);
+    expect(validateActionRule(arm({ rel: '' })).ok).toBe(false);
+    expect(validateActionRule(arm({ rel: '.participants' })).ok).toBe(false);
+    expect(validateActionRule(arm({ rel: 'conversation.' })).ok).toBe(false);
+    expect(validateActionRule(arm({ rel: 'conversation..participants' })).ok).toBe(false);
     expect(validateActionRule(arm({ count: 2 })).ok).toBe(false);
     expect(validateActionRule({ rel: 'participants', arrayOperator: 'any' }).ok).toBe(false);
     expect(validateActionRule(arm({ action: 'chat' })).ok).toBe(false);

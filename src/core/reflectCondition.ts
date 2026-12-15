@@ -2,7 +2,6 @@ import {
   andCondition,
   type Condition,
   type ConditionNode,
-  check as checkRule,
   conditionShape,
   getValueShape,
   hasNoOperand,
@@ -25,6 +24,7 @@ import {
 } from './lens';
 import { ReflectionRefusal } from './reflectionErrors';
 import type { ResolvedSchemaMap } from './schemaMap';
+import { checkListItemRule, prepareListItemRule } from './scopeToCurrentElement';
 import { suppliedModelAt } from './supplied';
 import type { Row } from './types';
 
@@ -36,6 +36,11 @@ export const isSafeBigInt = (value: bigint): boolean =>
 export const stripCurrentScope = (ref: string): string => {
   const parsed = parseScopeRef(ref);
   return parsed && parsed.depth === 1 ? parsed.path : ref;
+};
+
+const outerScopePath = (ref: string): string | null => {
+  const parsed = parseScopeRef(ref);
+  return parsed && parsed.depth === 2 ? parsed.path : null;
 };
 
 export const isSuppliedPath = (schemaMap: ResolvedSchemaMap, ref: string): boolean => {
@@ -122,6 +127,8 @@ type ReflectConditionOptions = {
   isKnownPath?: (ref: string) => boolean;
   /** Lazily supplies the row holding every known path's value. */
   knownRow: () => Row;
+  /** Outer record for `$$.` list-item references (when concrete, e.g. `admittedActors`). When omitted, any `$$.` ref fails closed. */
+  outerRow?: Row;
   path: string;
   /** Resource for the record side, used to guard DateTime coercion asymmetry when flipping `equals`. */
   resource?: string;
@@ -137,10 +144,38 @@ type ReflectConditionOptions = {
  */
 export const reflectCondition = (
   condition: Condition,
-  { schemaMap, isKnownPath, knownRow, path, resource, itemLenses }: ReflectConditionOptions,
+  {
+    schemaMap,
+    isKnownPath,
+    knownRow,
+    outerRow,
+    path,
+    resource,
+    itemLenses,
+  }: ReflectConditionOptions,
 ): Condition => {
   assertPlainData(condition, path);
+
+  if (outerRow === undefined) {
+    // why: json-rules `toPrisma`/`toSql` refuse `$$.` outer-scope refs, so reflect fails closed with ReflectionRefusal.
+    const [outerPath] = prepareListItemRule(condition).outerPaths;
+    if (outerPath !== undefined)
+      throw new ReflectionRefusal(
+        'unsupported_condition',
+        path,
+        `outer-scope ref \`$$.${outerPath}\` cannot be reflected into a compiled query`,
+      );
+  }
+
   const known = isKnownPath ?? ((ref: string) => isSuppliedPath(schemaMap, ref));
+  const isKnownRef = (ref: string): boolean =>
+    (outerRow !== undefined && outerScopePath(ref) !== null) || known(stripCurrentScope(ref));
+  const readKnownRef = (ref: string): unknown => {
+    const outPath = outerRow !== undefined ? outerScopePath(ref) : null;
+    return outPath !== null && outerRow !== undefined
+      ? readOwnPath(outerRow, outPath)
+      : readOwnPath(knownRow(), stripCurrentScope(ref));
+  };
 
   const substituteSources = (
     leaf: ConditionNode,
@@ -159,12 +194,12 @@ export const reflectCondition = (
         );
       }
       if ('path' in source && typeof source.path === 'string') {
-        const ref = stripCurrentScope(source.path);
-        if (known(ref)) {
-          const value = readOwnPath(knownRow(), ref) ?? null;
+        if (isKnownRef(source.path)) {
+          const value = readKnownRef(source.path) ?? null;
           if (value === null && role !== 'value') missingShift = true;
           return { ...omit(source, 'path'), value };
         }
+        const ref = stripCurrentScope(source.path);
         return ref === source.path ? source : { ...source, path: ref };
       }
       return source;
@@ -175,7 +210,7 @@ export const reflectCondition = (
   const foldOrFlipKnownLeaf = (
     node: ConditionNode,
     shape: 'field' | 'date',
-    knownField: string,
+    rawField: string,
   ): Condition => {
     const [requiredBind] = listBindings(node as Condition, { required: true });
     if (requiredBind !== undefined)
@@ -187,13 +222,13 @@ export const reflectCondition = (
 
     const symbolicPaths: string[] = [];
     mapLeafSources(node, (source) => {
-      if ('path' in source && typeof source.path === 'string') {
-        const ref = stripCurrentScope(source.path);
-        if (!known(ref)) symbolicPaths.push(ref);
+      if ('path' in source && typeof source.path === 'string' && !isKnownRef(source.path)) {
+        symbolicPaths.push(stripCurrentScope(source.path));
       }
       return source;
     });
-    if (symbolicPaths.length === 0) return checkRule(node as Condition, knownRow()) === true;
+    if (symbolicPaths.length === 0)
+      return checkListItemRule(node as Condition, knownRow(), outerRow);
 
     const [symbolicField] = symbolicPaths;
     if (
@@ -208,10 +243,10 @@ export const reflectCondition = (
       throw new ReflectionRefusal(
         'unsupported_condition',
         path,
-        `field \`${String(node.field)}\` compared against \`${symbolicField ?? ''}\` cannot be reflected statically`,
+        `field \`${rawField}\` compared against \`${symbolicField ?? ''}\` cannot be reflected statically`,
       );
 
-    const knownValue = readOwnPath(knownRow(), knownField) ?? null;
+    const knownValue = readKnownRef(rawField) ?? null;
 
     let coerceType = node.coerceType;
     if (coerceType === undefined && resource !== undefined) {
@@ -221,14 +256,14 @@ export const reflectCondition = (
           throw new ReflectionRefusal(
             'unsupported_condition',
             path,
-            `Date value on \`${knownField}\` compared against non-DateTime path \`${symbolicField}\` without \`coerceType\` cannot be reflected statically`,
+            `Date value on \`${rawField}\` compared against non-DateTime path \`${symbolicField}\` without \`coerceType\` cannot be reflected statically`,
           );
         coerceType = 'DateTime';
       } else if (knownValue !== null && targetIsDateTime) {
         throw new ReflectionRefusal(
           'unsupported_condition',
           path,
-          `field \`${knownField}\` compared against DateTime path \`${symbolicField}\` without \`coerceType\` cannot be reflected statically`,
+          `field \`${rawField}\` compared against DateTime path \`${symbolicField}\` without \`coerceType\` cannot be reflected statically`,
         );
       }
     }
@@ -274,9 +309,10 @@ export const reflectCondition = (
         )
           return false;
 
-        const field = typeof node.field === 'string' ? stripCurrentScope(node.field) : undefined;
-        if (field !== undefined && known(field)) return foldOrFlipKnownLeaf(node, shape, field);
+        if (typeof node.field === 'string' && isKnownRef(node.field))
+          return foldOrFlipKnownLeaf(node, shape, node.field);
 
+        const field = typeof node.field === 'string' ? stripCurrentScope(node.field) : undefined;
         const normalized: ConditionNode =
           field !== undefined && field !== node.field ? { ...node, field } : node;
         const { node: substituted, missingShift } = substituteSources(normalized);
@@ -297,17 +333,3 @@ export const reflectCondition = (
     undefined,
   );
 };
-
-/**
- * Rewrite bare value-side `{ path }` references inside a `ListCheck` item condition so they target
- * the list element (`$.<path>`) rather than the root record.
- */
-export const scopeToCurrentElement = (condition: Condition): Condition =>
-  mapCondition(condition, {
-    after: (node) =>
-      mapLeafSources(node, (source) => {
-        if ('path' in source && typeof source.path === 'string' && !parseScopeRef(source.path))
-          return { ...source, path: `$.${source.path}` };
-        return source;
-      }) as Condition,
-  });
