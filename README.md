@@ -259,6 +259,14 @@ matches `makeRebacCheck(schemaMap)(permix, { ...subject, record }, actionOrRule)
   Note that quarantine is intentionally more forgiving than `makeRebacCheck` (which throws on an
   invalid stored rule on that record), while valid-but-unreflectable rules (such as a recursive
   relation cycle) still throw `ReflectionRefusal` rather than silently under-admitting valid rows.
+- **Knowing which stored rules to load (`resourcesReachableFrom`):** Before calling
+  `admittedRecords(permix, { resource, additionalRules, rowRuleShapes }, actionOrRule)`, call
+  `resourcesReachableFrom(schemaMap, resource, actionOrRule)` to get the set of `map:Model`
+  resources reachable through `schemaMap.permissions` from `(resource, actionOrRule)` (following
+  delegations, to-one relations, joined bridges, and declared list arms). It walks the static
+  schema map only — if loaded `additionalRules` or `rowRuleShapes` themselves introduce `{ rel }`
+  or list hops to resources not reached by `schemaMap.permissions`, walk those stored rules too
+  (via `resourcesReachableFrom(schemaMap, targetResource, storedRule)`).
 - **Fail-closed refusals:** When an exact static condition cannot be constructed — an omitted
   `rowRuleShapes` on a `permissionRules`-bearing resource, a callback grant, a cross-source joined
   bridge, a recursive relation cycle, or an opaque `PermixLike` — it throws `ReflectionRefusal` with
@@ -1337,6 +1345,12 @@ and declare in the map any computed value a rule reads.
   row `at` (a `lensesAtRow` or `lensesAtListItem` result) after the dotted `walked` path: each
   followed to-one relation and bridge whose walk `validateSchemaMap` accepts, with the resource it
   lands on. `declaredListsOf(schemaMap, resource)` returns the fields a list arm may cross.
+- `resourcesReachableFrom(schemaMap, resource, actionOrRule?)` returns every resource (`map:Model`)
+  reachable through `schemaMap.permissions` starting from `resource` (itself included), following
+  action delegations, to-one/bridge `{ rel, action }` hops, and declared list arms (`down`). Pass
+  an action name or inline `ActionRule` to narrow to what that rule reaches, or omit it to walk
+  every action declared on `resource` (walks the static schema map only, not runtime
+  `additionalRules` or per-row `permissionRules`).
 - `schemaRuleIssues(schemaMap)` returns the issues of every rule in `schemaMap.permissions` that is not well
   formed and positive, without the field maps or the cycle check. It is the test a check runs on
   a map's first use before it throws for a negated rule.

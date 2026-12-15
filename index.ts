@@ -32,6 +32,7 @@ export { reachableFrom } from './src/core/reachableFrom';
 export * from './src/core/redundantEntitlements';
 export * from './src/core/reflectionErrors';
 export { suppliedMapNamesOf } from './src/core/resolvedSchemaMap';
+export { resourcesReachableFrom } from './src/core/resourcesReachableFrom';
 export type {
   PolymorphicAxis,
   PolymorphismRegistry,
