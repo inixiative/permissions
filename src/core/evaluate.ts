@@ -9,7 +9,7 @@ import {
 import { isNil, isPlainObject } from 'lodash-es';
 import {
   additionalRuleMapsFor,
-  assertStoredActionRule,
+  assertOrReportStoredActionRule,
   validatedAdditionalRulesFor,
 } from './additionalRules';
 import type { Algebra } from './algebra';
@@ -259,17 +259,16 @@ const walkActionRules = <R extends string, T>(
   const rowRule = rowRules ? own(rowRules, actionOrRule) : undefined;
   const rowRuleHolds =
     rowRule !== undefined &&
-    answerOnce(walk.oneCheck.rowRulesThatHold, record, node, () => {
-      assertStoredActionRule(
+    answerOnce(walk.oneCheck.rowRulesThatHold, record, node, () =>
+      assertOrReportStoredActionRule(
         walk.schemaMap,
         resource,
         actionOrRule,
         rowRule,
         rowRules,
         additionalRuleMaps,
-      );
-      return true;
-    });
+      ),
+    );
   const additionalRulesThatHold = additionalRuleMaps.length
     ? answerOnce(walk.oneCheck.additionalRulesThatHold, record, node, () =>
         validatedAdditionalRulesFor(
