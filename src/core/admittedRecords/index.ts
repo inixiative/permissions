@@ -1,9 +1,10 @@
-import { type AdmittedRecordsReflection, reflectAdmittedRecords } from './reflectAdmittedRecords';
-import type { SchemaMap } from './schemaMap';
-import type { CheckOptions, PermixLike, Subject } from './types';
-import { makeCheckedMap } from './walker';
+import type { SchemaMap } from '../schemaMap';
+import type { CheckOptions, PermixLike, Subject } from '../types';
+import { makeCheckedMap } from '../walker';
+import type { AdmittedRecordsReflection } from './context';
+import { reflectAdmittedRecords } from './reflectRecords';
 
-export type { AdmittedRecordsReflection } from './reflectAdmittedRecords';
+export type { AdmittedRecordsReflection } from './context';
 
 export type RebacAdmittedRecords<R extends string = string> = (
   permix: PermixLike,

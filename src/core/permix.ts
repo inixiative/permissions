@@ -57,7 +57,7 @@ type InstalledPermissions = {
 
 const installedByPermix = new WeakMap<object, () => InstalledPermissions | undefined>();
 
-// why: dehydrate loses callbacks and entitlements. Only the original check can vouch for its table.
+// why: dehydrate loses callbacks and entitlements. Only the original handle can vouch for its table.
 export const installedPermissions = (permix: PermixLike) => installedByPermix.get(permix)?.();
 
 const isEntitlement = (entry: PermissionEntry): entry is EntitlementEntry =>
@@ -122,45 +122,45 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     setup: async (perms, options) => {
       const entries = castArray(perms);
       for (const entry of entries) validate(entry, options?.owner);
+      if (options?.replace) {
+        accumulated = {};
+        entitlements = new Map();
+        granted = new Map();
+      }
+      for (const entry of entries) {
+        if (isEntitlement(entry)) {
+          const { resource, anchor, where, actions, ref, grantsBelow } = entry;
+          const owner = options?.owner as PermixLike;
+          // Two rows alike but for their ref are two rows.
+          const same = `${permixId(owner)}\0${resource}\0${JSON.stringify(anchor)}\0${JSON.stringify(where)}\0${ref ?? ''}`;
+          const alike = granted.get(same) ?? [];
+          if (alike.some((held) => coversEntitlement(held, entry))) continue;
+          granted.set(same, [...alike, entry]);
+          const held: Entitlement = {
+            anchor,
+            where,
+            actions,
+            owner,
+            ...(ref === undefined ? {} : { ref }),
+            ...(grantsBelow === true ? { grantsBelow } : {}),
+          };
+          for (const [action, value] of Object.entries(actions)) {
+            if (value !== true) continue;
+            const key = `${resource}\0${action}`;
+            const list = entitlements.get(key);
+            if (list) list.push(held);
+            else entitlements.set(key, [held]);
+          }
+          continue;
+        }
+        const { resource, id, actions } = entry;
+        const key = id ? `${resource}:${id}` : resource;
+        // Merge, don't overwrite: successive setups for the same key are additive — e.g. a `read`
+        // grant then a `manage` grant on `organization:o1` must leave both actions in place.
+        accumulated[key] = { ...accumulated[key], ...actions };
+      }
       activeSetups++;
       try {
-        if (options?.replace) {
-          accumulated = {};
-          entitlements = new Map();
-          granted = new Map();
-        }
-        for (const entry of entries) {
-          if (isEntitlement(entry)) {
-            const { resource, anchor, where, actions, ref, grantsBelow } = entry;
-            const owner = options?.owner as PermixLike;
-            // Two rows alike but for their ref are two rows.
-            const same = `${permixId(owner)}\0${resource}\0${JSON.stringify(anchor)}\0${JSON.stringify(where)}\0${ref ?? ''}`;
-            const alike = granted.get(same) ?? [];
-            if (alike.some((held) => coversEntitlement(held, entry))) continue;
-            granted.set(same, [...alike, entry]);
-            const held: Entitlement = {
-              anchor,
-              where,
-              actions,
-              owner,
-              ...(ref === undefined ? {} : { ref }),
-              ...(grantsBelow === true ? { grantsBelow } : {}),
-            };
-            for (const [action, value] of Object.entries(actions)) {
-              if (value !== true) continue;
-              const key = `${resource}\0${action}`;
-              const list = entitlements.get(key);
-              if (list) list.push(held);
-              else entitlements.set(key, [held]);
-            }
-            continue;
-          }
-          const { resource, id, actions } = entry;
-          const key = id ? `${resource}:${id}` : resource;
-          // Merge, don't overwrite: successive setups for the same key are additive — e.g. a `read`
-          // grant then a `manage` grant on `organization:o1` must leave both actions in place.
-          accumulated[key] = { ...accumulated[key], ...actions };
-        }
         await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
         setupFailed = false;
       } catch (error) {
@@ -182,9 +182,9 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     if (
       activeSetups > 0 ||
       setupFailed ||
-      Object.getOwnPropertyDescriptor(handle, 'check')?.value !== check ||
-      Object.getOwnPropertyDescriptor(handle, 'isSuperadmin')?.value !== bypass ||
-      Object.getOwnPropertyDescriptor(handle, 'entitlements')?.value !== readHeld
+      handle.check !== check ||
+      handle.isSuperadmin !== bypass ||
+      handle.entitlements !== readHeld
     )
       return undefined;
     return { grants: accumulated, held, superadmin: isSuperadmin };
