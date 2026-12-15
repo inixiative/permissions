@@ -4,9 +4,11 @@ export type { Row };
 
 export type RelationCheck = { rel: string; action: string }; // walk a relation, then check `action`
 /**
- * Cross a declared list relation: passes when `condition` passes on some item, judged on the item
- * as its own resource. Named after json-rules' array condition (`{ field, arrayOperator, condition }`);
- * `any` is the only operator, since every other one holds on a list with no rows.
+ * Cross a declared list relation (optionally after a followed to-one prefix, e.g.
+ * `artifact.artifactEffectivePermissions`): passes when `condition` passes on some item, judged on
+ * the item as its own resource (with lexical `$$.` reads on the outer record). Named after
+ * json-rules' array condition (`{ field, arrayOperator, condition }`); `any` is the only operator,
+ * since every other one holds on a list with no rows.
  */
 export type ListCheck = { rel: string; arrayOperator: 'any'; condition: ActionRule };
 /** ABAC (json-rules) over the record, and the supplied rows the check's `bridgeData` gives (`actor:User.id`). */

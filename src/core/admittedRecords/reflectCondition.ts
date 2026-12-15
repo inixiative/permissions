@@ -22,6 +22,7 @@ import { isPlainObject, omit } from 'lodash-es';
 import { issueRefusesTheRead, issuesForReadsOutsideLens, type LensesAtRow } from '../lens';
 import { fieldOfResource } from '../resourceNames';
 import type { ResolvedSchemaMap } from '../schemaMap';
+import { prepareListItemRule } from '../scopeToCurrentElement';
 import { suppliedModelAt } from '../supplied';
 import type { Row } from '../types';
 import { ReflectionRefusal } from './errors';
@@ -130,6 +131,15 @@ export const reflectCondition = (
 ): Condition => {
   assertPlainData(condition, path);
 
+  // why: json-rules `toPrisma`/`toSql` refuse `$$.` outer-scope refs, so reflect fails closed with ReflectionRefusal.
+  const [outerPath] = prepareListItemRule(condition).outerPaths;
+  if (outerPath !== undefined)
+    throw new ReflectionRefusal(
+      'unsupported_condition',
+      path,
+      `outer-scope ref \`$$.${outerPath}\` cannot be reflected into a compiled query`,
+    );
+
   const substituteSources = (
     leaf: ConditionNode,
     depth: number,
@@ -231,25 +241,6 @@ export const reflectCondition = (
     0,
   );
 };
-
-/**
- * Rewrite bare value-side `{ path }` references inside a `ListCheck` item condition so they target
- * the list element (`$.<path>`, or `$$.<path>` under a nested scalar array) rather than the root record.
- */
-export const scopeToCurrentElement = (condition: Condition): Condition =>
-  mapCondition<number>(
-    condition,
-    {
-      below: (_node, depth) => depth + 1,
-      after: (node, depth) =>
-        mapLeafSources(node, (source) => {
-          if ('path' in source && typeof source.path === 'string' && !parseScopeRef(source.path))
-            return { ...source, path: `${'$'.repeat(depth + 1)}.${source.path}` };
-          return source;
-        }) as Condition,
-    },
-    0,
-  );
 
 /**
  * Build an exact id-match condition for `ids` on `resource`'s `idField`, parsing string grant/anchor

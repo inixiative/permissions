@@ -6,9 +6,10 @@ import {
   issuesForReadsOutsideLens,
   issuesOfSuppliedListArm,
   type LensesAtRow,
-  lensesAtListItem,
   lensesAtRow,
+  walkListPath,
   whyRelationPathCannotBeWalked,
+  withoutOuterScope,
 } from './lens';
 import { relationOf } from './relations';
 import { modelOfResource, whyNameIsNoModel } from './resourceNames';
@@ -62,7 +63,10 @@ export const walkRelationPath = (
   if (missed.length) return { issues: missed };
   return {
     landed: from.under
-      ? lensesAtRow(schemaMap, current, { ...from.under, prefix: [...from.under.prefix, ...run] })
+      ? lensesAtRow(schemaMap, current, {
+          ...withoutOuterScope(from.under),
+          prefix: [...from.under.prefix, ...run],
+        })
       : lensesAtRow(schemaMap, current),
   };
 };
@@ -77,13 +81,16 @@ export const relIssues = (
 ): ValidationIssue[] => {
   const { resource, under } = at;
   const follow = (landed: LensesAtRow, action: string): ValidationIssue[] => {
-    const key = `${landed.resource}\u0000${action}\u0000${landed.under?.prefix.join('.')}`;
+    const scopedLanded = landed.under
+      ? { ...landed, under: withoutOuterScope(landed.under) }
+      : landed;
+    const key = `${scopedLanded.resource}\u0000${action}\u0000${scopedLanded.under?.prefix.join('.')}`;
     if (!seen || seen.has(key)) return [];
     seen.add(key);
     return relIssues(
       schemaMap,
-      landed,
-      schemaMap.permissions[landed.resource]?.actions[action] ?? null,
+      scopedLanded,
+      schemaMap.permissions[scopedLanded.resource]?.actions[action] ?? null,
       path,
       seen,
     );
@@ -115,15 +122,9 @@ export const relIssues = (
       ];
     if (suppliedModelAt(schemaMap, rule.rel.split('.')[0] ?? ''))
       return issuesOfSuppliedListArm(schemaMap, resource, rule.rel, rule.condition, path);
-    const item = lensesAtListItem(schemaMap, resource, rule.rel);
-    if (!item)
-      return [
-        {
-          path,
-          code: 'down',
-          message: `\`${resource}.${rule.rel}\` is not a declared list: mark the list field \`/// @permissions(down: [...])\``,
-        },
-      ];
+    const walked = walkListPath(schemaMap, resource, rule.rel);
+    if ('code' in walked) return [{ path, code: walked.code, message: walked.message }];
+    const item = lensesAtRow(schemaMap, walked.listRelation.resource, walked.under);
     return relIssues(schemaMap, item, rule.condition, `${path}.condition`, new Set());
   }
   const walked = walkRelationPath(schemaMap, at, rule.rel, path);
