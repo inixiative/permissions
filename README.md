@@ -34,7 +34,7 @@ config file shipped on deploy. `validateActionRule` checks a stored rule before 
 | A tenant writes a rule on one record | Yes, can only widen | Parameters per tuple; logic is global | Template-linked policies | Facts per record; logic is global | No | Not built in |
 | Delegation re-checked against its grantor at every use | Yes | No | No | No | No | Not built in |
 | Grant-time check from the same rules | Yes | No | No | No | n/a | No |
-| Lists "what can I read" as a query | 1.0, end of 2026 | Id lists | Experimental | Yes | Yes | Partial evaluation |
+| Lists "what can I read" as a query | Yes (`makeRebacAdmittedRecords` → `toPrisma` / `toWhereSql`) | Id lists | Experimental | Yes | Yes | Partial evaluation |
 | Runs in your process | Yes | No | Cedar yes, AVP hosted | No | Service or sidecar | Sidecar or library |
 | Size | A small library you can read | Service | Library and service | Service | Service or sidecar | Sidecar or library |
 
@@ -175,20 +175,34 @@ refuses.
 ### More rules for a record: `additionalRules`
 
 A row rule opens one record. An app may have other places a rule comes from: a tenant that opens
-every record it owns, say. The library does not know what a tenant is, so the app hands it the rules:
+every record it owns, say. `AdditionalRules<R>` is a declarative map keyed by resource and action —
+the same shape as `schemaMap.permissions[resource].actions` — passed per call on
+`subject.additionalRules` (to scope to the tenants in play) or on `CheckOptions` for factory-wide
+rules:
 
 ```ts
-const check = makeRebacCheck(schemaMap, {
-  additionalRules: (resource, record) => rulesTheOwnersOf(record).map((rules) => rules[resource]),
-});
+const check = makeRebacCheck(schemaMap);
+check(
+  permix,
+  {
+    resource: 'db:Document',
+    record,
+    bridgeData,
+    additionalRules: {
+      'db:Document': {
+        read: { rule: { field: 'organization.id', operator: Operator.equals, value: orgId } },
+      },
+    },
+  },
+  'read',
+);
 ```
 
-Each entry is a rule set shaped like `permissionRules` (`action → ActionRule`). The function is
-asked for every record the walk reaches. `check` ORs each rule with the schema rule and the record's
-own rule, so it only widens, and it cannot add an action the schema lacks. Each rule is validated
-before it is merged, exactly as a row rule is. `makeRebacPaths` and `makeCanGrantEntitlement`
-take the same option. Validate each rule with `validateActionRule` before the app saves it, giving
-the other rule sets that reach the record so a cycle through them is caught:
+`check`, `paths`, `canGrantEntitlement` (optional 4th argument), and `admittedRecords` all accept
+the same declarative `AdditionalRules<R>` map, ORing each rule with the schema rule and the
+record's own rule (additive only) and validating every rule identically to stored row rules.
+Validate each rule with `validateActionRule` before the app saves it, giving the other rule sets
+that reach the record so a cycle through them is caught:
 
 ```ts
 validateActionRule(rule, {
@@ -200,6 +214,53 @@ validateActionRule(rule, {
 });
 // { ok, errors }: the shape and positivity, a delegation back to `read`, and every read outside the lens
 ```
+
+### Querying "what can I read": `makeRebacAdmittedRecords`
+
+To push an actor's authorization filter down into a database query instead of hydrating every row,
+reflect the action into a `json-rules` `Condition` and hand it to `toPrisma` or `toWhereSql`:
+
+```ts
+const admittedRecords = makeRebacAdmittedRecords(schemaMap, {
+  onInvalidStoredRule: ({ resource, action, source, error }) => {
+    logger.warn({ resource, action, source, err: error }, 'Quarantined invalid stored rule');
+  },
+});
+const condition = admittedRecords(
+  permix,
+  {
+    resource: 'db:Contact',
+    bridgeData,
+    additionalRules, // optional guarded tenantPermissionRules
+    rowRuleShapes: { 'db:Contact': distinctContactPermissionRules }, // optional; omit to fail closed
+  },
+  'read',
+);
+const { where } = toPrisma(condition, { map: dbFieldMap, model: 'Contact' });
+```
+
+The reflected condition is exact: on every hydrated record of `subject.resource`, `check(condition, record)`
+matches `makeRebacCheck(schemaMap)(permix, { ...subject, record }, actionOrRule)`.
+
+- **Per-row `permissionRules` (`rowRuleShapes`):** By default, reflecting a resource whose field map
+  carries a `permissionRules` column fails closed (`ReflectionRefusal('row_permission_rules')`).
+  When the caller supplies the distinct non-null `permissionRules` values present in that table via
+  `subject.rowRuleShapes[resource]` (or `[]` when none exist), each distinct shape is reflected once
+  and guarded by `{ field: 'permissionRules', operator: 'equals', value: shape }` — compiling
+  cleanly through `toPrisma` (an optional DB Hash index on the JSONB column lets Postgres serve the
+  guard directly; the library itself stays DB-free). Note: `toWhereSql` does not compile whole-Json
+  object equality; use `toPrisma` for `rowRuleShapes`.
+- **Quarantine (`onInvalidStoredRule`):** By default, a stored rule in `rowRuleShapes` or
+  `additionalRules` that fails `validateActionRule` throws (matching `makeRebacCheck`). Passing
+  `onInvalidStoredRule` quarantines that single invalid rule (treating it as `false`, fail-closed)
+  and reports it at most once per reflection call so one stale rule never fails a global list query.
+  Note that quarantine is intentionally more forgiving than `makeRebacCheck` (which throws on an
+  invalid stored rule on that record), while valid-but-unreflectable rules (such as a recursive
+  relation cycle) still throw `ReflectionRefusal` rather than silently under-admitting valid rows.
+- **Fail-closed refusals:** When an exact static condition cannot be constructed — an omitted
+  `rowRuleShapes` on a `permissionRules`-bearing resource, a callback grant, a cross-source joined
+  bridge, a recursive relation cycle, or an opaque `PermixLike` — it throws `ReflectionRefusal` with
+  a typed `code` and `path`.
 
 ## Crossing a list: some item passes
 
@@ -1221,25 +1282,17 @@ and declare in the map any computed value a rule reads.
   `permissions.idField` (see [The check engine](#the-check-engine)), so
   `engineGlobals.set('permissions.idField', 'uuid')` typechecks without redeclaring it.
 
-## Roadmap: 1.0, reflection
+## Roadmap: 1.0, reverse reflection
 
-Today the engine checks: one record, already loaded, allow or deny. 1.0, by the end of 2026, adds reflection: the same
-rules compile to a Prisma `where` and to SQL, the two targets
-[`@inixiative/json-rules`](https://github.com/inixiative/json-rules) already has. Serialization made
-rules data you can store and let tenants author; reflection makes that data answer questions about
-whole tables:
+`makeRebacAdmittedRecords` already answers **"Which records can this actor read?"** as a
+`json-rules` `Condition` compiling to Prisma `where` and SQL (`toPrisma` / `toWhereSql`). The
+remaining 1.0 question is the reverse direction:
 
-- **Which records can this actor read?** One query, paged, sorted and indexed, instead of loading
-  candidates and checking each.
-- **Who can read this record?** The reverse question, for notification recipients and audits.
+- **Who can read this record?** Given one record, enumerate or query the actors/recipients who hold
+  an action on it, for notification recipients and audits.
 
-It is mostly a mapping. The algebra is positive, and what a query can't express cleanly (negation,
-missing values, array and aggregate rules) is already refused in permission rules and entitlement
-`where`s. A condition reuses json-rules' compilers, `any` and `all` become `OR` and `AND`, a
-relation walk becomes a nested relation filter, role grants become `id IN (...)` or `TRUE`, and an
-entitlement becomes its anchor path, its `where` and its owner's own permissions, compiled the same
-way. Bridges to another data source are where it degrades: prefetch the far ids, or fall back to
-`check` for that hop. `check` stays for single records.
+Single-record `check` stays for hydrated records, per-row `permissionRules`, callback grants, and
+cross-source joined bridges.
 
 ## Performance
 

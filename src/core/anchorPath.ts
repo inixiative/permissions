@@ -1,8 +1,26 @@
 import type { EntitlementEntry } from './permix';
 import { idField, recordId } from './recordId';
-import { followedToOneRelationsOf, relationOf } from './relations';
+import { followedToOneRelationsOf, type Relation, relationOf } from './relations';
 import type { ResolvedSchemaMap } from './schemaMap';
 import type { Anchor, Row } from './types';
+
+/** The schema relations along `anchor.path` from `resource` to `anchor.resource`, or null when any hop is missing or lands on another resource. */
+export const anchorPathRelations = (
+  schemaMap: ResolvedSchemaMap,
+  resource: string,
+  anchor: Anchor,
+): { segment: string; relation: Relation }[] | null => {
+  const segments = anchor.path ? anchor.path.split('.') : [];
+  const hops: { segment: string; relation: Relation }[] = [];
+  let current = resource;
+  for (const segment of segments) {
+    const relation = relationOf(schemaMap, current, segment);
+    if (!relation) return null;
+    hops.push({ segment, relation });
+    current = relation.resource;
+  }
+  return current === anchor.resource ? hops : null;
+};
 
 /** The rows `segments` reaches from `row` by followed to-ones, start included; it stops at a missing one (with `kinds`, a kind its step does not admit). */
 export const rowsAlongAnchorPath = <R extends string>(

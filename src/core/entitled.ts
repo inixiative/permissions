@@ -8,11 +8,23 @@ import {
   type Walk,
 } from './evaluate';
 import { asOwner, permixId } from './identity';
-import { whyEntitlementWhereLeavesLens } from './lens';
+import { lensesAtRow, whyEntitlementWhereLeavesLens, whyRelationPathCannotBeWalked } from './lens';
 import { reachableFrom } from './reachableFrom';
-import type { PermixLike, Row } from './types';
+import type { SchemaMap } from './schemaMap';
+import type { Entitlement, PermixLike, Row } from './types';
 
 const holds = (where: Condition, record: Row): boolean => checkRule(where, record) === true;
+
+/** Every entitlement held on `permix` whose actions imply `action` on `resource`, in setup order. */
+export const entitlementsForAction = (
+  schemaMap: Pick<SchemaMap, 'permissions'>,
+  permix: PermixLike,
+  resource: string,
+  action: string,
+): Entitlement[] =>
+  [...reachableFrom(schemaMap, resource, action)].flatMap(
+    (implying) => permix.entitlements?.(resource, implying) ?? [],
+  );
 
 /**
  * The entitlements that admit `action` on `record`: its path reaches the anchor, its `where` holds
@@ -29,9 +41,7 @@ export const entitled = <R extends string, T>(
 ): T => {
   const { above } = walk;
   if (above && !above.has(record)) return walk.algebra.none;
-  const held = [...reachableFrom(walk.schemaMap, resource, action)].flatMap(
-    (implying) => permix.entitlements?.(resource, implying) ?? [],
-  );
+  const held = entitlementsForAction(walk.schemaMap, permix, resource, action);
   return walk.algebra.any(
     held.map(
       ({ anchor, where, owner, ref, grantsBelow }) =>
@@ -46,6 +56,13 @@ export const entitled = <R extends string, T>(
             : where === undefined ||
               (whyEntitlementWhereLeavesLens(walk.schemaMap, resource, where) === null &&
                 (walk.ignoreWheres || holds(where, record)))) &&
+          (!walk.under ||
+            !anchor.path ||
+            whyRelationPathCannotBeWalked(
+              walk.schemaMap,
+              lensesAtRow(walk.schemaMap, resource, walk.under),
+              anchor.path,
+            ) === null) &&
           anchorRowReachedFrom(walk.schemaMap, resource, record, anchor, true, walk.idField) !==
             undefined
             ? walk.algebra.through(

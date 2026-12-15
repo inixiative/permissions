@@ -1,31 +1,41 @@
-import { type BridgeDictionary, check as checkRule, pathSegments } from '@inixiative/json-rules';
+import { own } from '@inixiative/field-map';
+import {
+  type BridgeDictionary,
+  check as checkRule,
+  pathSegments,
+  readOwnPath,
+} from '@inixiative/json-rules';
 import { isNil, isPlainObject } from 'lodash-es';
+import {
+  additionalRuleMapsFor,
+  assertStoredActionRule,
+  validatedAdditionalRulesFor,
+} from './additionalRules';
 import type { Algebra } from './algebra';
 import { bridgeHop, lookupFar } from './bridgeHop';
 import { entitled } from './entitled';
 import { answerOnce } from './freezeThenJudgeOnce';
 import { permixId, rowId } from './identity';
-import type { PositionUnderListItem } from './lens';
+import { lensesAtRow, type PositionUnderListItem, whyRelationPathCannotBeWalked } from './lens';
 import { recordId } from './recordId';
 import { listOf, relationOf } from './relations';
 import { identityKeyOfRow } from './rowKeys';
 import type { ResolvedSchemaMap } from './schemaMap';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from './supplied';
-import type { ActionRule, AdditionalRules, PermixLike, Row } from './types';
-import { validateActionRule } from './validateActionRule';
+import type { ActionRule, AdditionalRules, ListCheck, PermixLike, Row } from './types';
 
 // One walk: the app's schema map, the schema, the bridge dictionary built on first use, and how
 // what it finds combines (a boolean for `check`, every admission for `paths`).
 export type Walk<R extends string, T = boolean> = {
   schemaMap: ResolvedSchemaMap<R>;
-  getDict: () => BridgeDictionary | undefined;
+  bridgeDictionary: () => BridgeDictionary | undefined;
   /** The supplied maps' joined bridges' rows, indexed once per check. */
   suppliedDictionary: () => BridgeDictionary | undefined;
   /** The check's `bridgeData`: every bridge's rows, the supplied models' read by each `{ rule }`. */
   bridgeData?: Record<string, Row[]>;
   algebra: Algebra<T>;
-  /** The app's extra rule sets for a record, ORed in beside its own `permissionRules`. */
-  additionalRules?: AdditionalRules;
+  /** Declarative additional rule maps (options + per-call subject), ORed in beside each record's own `permissionRules`. */
+  additionalRuleSources: readonly (AdditionalRules | undefined)[];
   /** The grant check's liveness walk: every entitlement `where` counts as holding. */
   ignoreWheres?: boolean;
   /**
@@ -221,37 +231,37 @@ const walkActionRules = <R extends string, T>(
   actionOrRule: string,
   visited: Visited,
 ): T => {
-  const schemaRule = walk.schemaMap.permissions[resource]?.actions[actionOrRule] ?? null;
-  const rowRules = record.permissionRules as Record<string, ActionRule> | null | undefined;
-  const additionalRules = (walk.additionalRules?.(resource, record) ?? []).filter(
-    (rules): rules is Record<string, ActionRule> => isPlainObject(rules),
-  );
-  // why: a stored or additional rule is judged as the map's own are: one that is not positive, loops or reads outside the lens throws
-  const holds = (rule: ActionRule) => {
-    const [problem] = validateActionRule(rule, {
-      schemaMap: walk.schemaMap,
-      resource,
-      action: actionOrRule,
-      rowRules,
-      additionalRules,
-    }).errors;
-    if (problem)
-      throw new Error(
-        `a rule for \`${resource}.${actionOrRule}\` stored outside the map is refused: \`${problem.path}\`: ${problem.message}`,
-      );
-    return true;
-  };
+  const actions = walk.schemaMap.permissions[resource]?.actions;
+  const schemaRule = actions ? (own(actions, actionOrRule) ?? null) : null;
+  const rawRowRules = record.permissionRules;
+  const rowRules = isPlainObject(rawRowRules)
+    ? (rawRowRules as Record<string, ActionRule>)
+    : undefined;
+  const additionalRuleMaps = additionalRuleMapsFor(resource, walk.additionalRuleSources);
   const node = `${resource}\u0000${actionOrRule}`;
-  const rowRule = rowRules?.[actionOrRule];
+  const rowRule = rowRules ? own(rowRules, actionOrRule) : undefined;
   const rowRuleHolds =
     rowRule !== undefined &&
-    answerOnce(walk.oneCheck.rowRulesThatHold, record, node, () => holds(rowRule));
-  const additionalRulesThatHold = additionalRules.length
+    answerOnce(walk.oneCheck.rowRulesThatHold, record, node, () => {
+      assertStoredActionRule(
+        walk.schemaMap,
+        resource,
+        actionOrRule,
+        rowRule,
+        rowRules,
+        additionalRuleMaps,
+      );
+      return true;
+    });
+  const additionalRulesThatHold = additionalRuleMaps.length
     ? answerOnce(walk.oneCheck.additionalRulesThatHold, record, node, () =>
-        additionalRules.flatMap((rules) => {
-          const rule = rules[actionOrRule];
-          return rule !== undefined && holds(rule) ? [rule] : [];
-        }),
+        validatedAdditionalRulesFor(
+          walk.schemaMap,
+          resource,
+          actionOrRule,
+          additionalRuleMaps,
+          rowRules,
+        ),
       )
     : [];
   // A record's own rule and the app's additional rules are additive (OR) with the schema rule: each can only widen.
@@ -264,13 +274,22 @@ const walkActionRules = <R extends string, T>(
 };
 
 // An item of a supplied list has no actions: only its rules, in any and all, hold on it.
-const holdsOnSuppliedRow = (rule: ActionRule, row: Row): boolean => {
+export const holdsOnSuppliedRow = (rule: ActionRule, row: Row): boolean => {
   if (typeof rule === 'boolean') return rule;
   if (rule === null || typeof rule !== 'object') return false;
   if ('rule' in rule) return checkRule(rule.rule, row) === true;
   if ('any' in rule) return rule.any.some((child) => holdsOnSuppliedRow(child, row));
   if ('all' in rule) return rule.all.every((child) => holdsOnSuppliedRow(child, row));
   return false;
+};
+
+/** Whether any item in a supplied list (`actor:User.devices`) satisfies `rule.condition`. */
+export const holdsOnSuppliedList = (rule: ListCheck, filled: Row): boolean => {
+  const items = readOwnPath(filled, rule.rel);
+  return (
+    Array.isArray(items) &&
+    items.some((item) => isPlainObject(item) && holdsOnSuppliedRow(rule.condition, item as Row))
+  );
 };
 
 const walkRule = <R extends string, T>(
@@ -293,14 +312,7 @@ const walkRule = <R extends string, T>(
         walk.bridgeData,
         walk.suppliedDictionary(),
       );
-      const items = pathSegments(rule.rel).reduce<unknown>(
-        (row, segment) => (isPlainObject(row) ? (row as Row)[segment] : undefined),
-        filled,
-      );
-      return Array.isArray(items) &&
-        items.some((item) => isPlainObject(item) && holdsOnSuppliedRow(rule.condition, item as Row))
-        ? algebra.unit
-        : algebra.none;
+      return holdsOnSuppliedList(rule, filled) ? algebra.unit : algebra.none;
     }
     const list = listOf(walk.schemaMap, resource, rule.rel);
     const items = record[rule.rel];
@@ -318,6 +330,15 @@ const walkRule = <R extends string, T>(
     );
   }
   if ('rel' in rule && 'action' in rule) {
+    if (
+      walk.under &&
+      whyRelationPathCannotBeWalked(
+        walk.schemaMap,
+        lensesAtRow(walk.schemaMap, resource, walk.under),
+        rule.rel,
+      ) !== null
+    )
+      return algebra.none;
     const segments = rule.rel.split('.');
     let currentResource = resource;
     let current: Row = record;
@@ -328,7 +349,7 @@ const walkRule = <R extends string, T>(
         if (walk.under) return algebra.none;
         const farId = current[hop.localOn];
         if (isNil(farId)) return algebra.none;
-        const far = lookupFar(walk.getDict(), hop, String(farId));
+        const far = lookupFar(walk.bridgeDictionary(), hop, String(farId));
         if (!far) return algebra.none;
         current = far;
         currentResource = hop.farResource as R;

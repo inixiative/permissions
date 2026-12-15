@@ -15,6 +15,7 @@ what.
 | --- | --- | --- |
 | check | `makeRebacCheck` | Build the check for a schema map (the field maps, the polymorphism registries, the bridges and the rules, in one object): may these permissions take this action on this record. |
 | check | `makeRebacPaths` | Build the same walk returning every path that admits the action, for attribution; throws `PathLimitError` past its limit. |
+| reflect | `makeRebacAdmittedRecords` | Build the exact admitted-record reflector: turns a `permix`, resource, action or rule, optional supplied `bridgeData`, optional `additionalRules`, and optional `rowRuleShapes` into a `json-rules` `Condition` ready for `toPrisma` (and `toWhereSql` when no whole-Json `rowRuleShapes` guard is emitted; with optional `onInvalidStoredRule` quarantine), or throws `ReflectionRefusal` when exact static reflection is impossible. |
 | check a grant | `makeCanGrantEntitlement` | Build the grant check: may this writer hand out this entitlement on one pseudo record. |
 | install | `createPermissions` | Create a permix: the installed form of one holder's grants and entitlements that a check reads. |
 | install | `installPermissions`, `permixOf` | Install a `Permissions` value (groups of entries, each backed by its owner) into a permix; build the permix of one group. |
@@ -36,7 +37,7 @@ what.
 | compare | `coversEntitlement`, `withoutRedundantEntitlements` | Whether one entitlement covers another; a list without the entries another one covers. |
 | tell supplied maps apart | `suppliedMapNamesOf` | The names of a schema map's supplied maps: those a supplied bridge ends in, and those joined from one. For an editor that offers only maps of records as resources. |
 
-`PathLimitError` is thrown by `makeRebacPaths` when more paths admit an action than its limit.
+`PathLimitError` is thrown by `makeRebacPaths` when more paths admit an action than its limit. `ReflectionRefusal` is thrown by `makeRebacAdmittedRecords` when an action cannot be reflected into an exact `Condition`.
 
 ## Internal verbs and their owners
 
@@ -54,12 +55,14 @@ what.
 | spell a relation tree | `src/core/lens.ts` (`spellEveryFollowedRelationChain`) | json-rules' model defaults enter each model once; every route is spelled under `root` here, as json-rules' docs say to. |
 | freeze, then judge once | `src/core/freezeThenJudgeOnce.ts` | `Object.freeze` nowhere else: a schema, an inline rule and a `where` are frozen by the one function that memoises their judgement. |
 | remember an answer by two keys | `src/core/freezeThenJudgeOnce.ts` (`answerOnce`) | — (used by `freezeThenJudgeOnce`, `reachableFrom`, `followedToOneRelationOrWhyNot`, the lenses built once per map, the supplied sets, the walker's inline-rule keys and the per-check row caches) |
-| walk a rule | `src/core/evaluate.ts` (`evaluate`), entered through `src/core/walker.ts` (`makeWalker`) | — (one engine walk for `check`, `paths` and both grant passes) |
-| hop to a related row | `src/core/evaluate.ts` (`{ rel }` and the list arm), `src/core/bridgeHop.ts` (a bridge) | — |
+| walk a rule | `src/core/evaluate.ts` (`evaluate`), entered through `src/core/walker.ts` (`makeWalker`, `makeCheckedMap`) | — (one engine walk for `check`, `paths` and both grant passes; `makeCheckedMap` is shared with `makeRebacAdmittedRecords`) |
+| reflect a rule | `src/core/admittedRecords/` (`makeRebacAdmittedRecords`, `reflectRule`, `reflectCondition`, `scopeToCurrentElement`, `idMatchCondition`) | — (exact admitted-record reflection; reuses `grantsOf`, `entitlementsForAction`, `holdsOnSuppliedList`, `anchorPathRelations`, `additionalRuleMapsFor`, and `json-rules`'s `mapCondition`/`mapLeafSources`/`hasNoOperand`/`listBindings`/`listFields`/`andCondition`/`orCondition`/`prefixConditionFields`) |
+| validate and collect additional rules | `src/core/additionalRules.ts` (`assertAdditionalRulesSource`, `snapshotRowRuleShapes`, `additionalRuleMapsFor`, `storedActionRuleError`, `assertStoredActionRule`, `validatedAdditionalRulesFor`) | — (shared by `walker.ts`, `evaluate.ts`, `grant.ts`, and `admittedRecords/`) |
+| hop to a related row | `src/core/evaluate.ts` (`{ rel }`, the list arm, `holdsOnSuppliedRow`, `holdsOnSuppliedList`), `src/core/bridgeHop.ts` (a bridge) | — |
 | remember a node's answer for one check | `src/core/evaluate.ts` (`walkAction`; `isNodeOnPath` is the counted test for a node on the path, `entitled`'s owner test included; a remembered answer's footprint is read against `visited` uncounted; the per-check state is `WhatOneCheckRemembers`) | — (a node reached after a hop: kept when no test in its walk found a node on the path, reused while no answer in its footprint is on the path; nothing outlives the check) |
-| consult an entitlement | `src/core/entitled.ts` (`entitled`) | — |
+| consult an entitlement | `src/core/entitled.ts` (`entitled`, `entitlementsForAction`) | — |
 | list the actions an entry holds | `src/core/actionsEntryHolds.ts` | — (used by the grant check and `coversEntitlement`) |
-| walk an anchor path on a record | `src/core/anchorPath.ts` (`rowsAlongAnchorPath`; `anchorRowReachedFrom`, whether it reaches the anchor; `rowsAbove`, the rows above a granted record) | — (used by `entitled`, the grant check and `pseudoRecords.ts`) |
+| walk an anchor path on a record | `src/core/anchorPath.ts` (`anchorPathRelations`, `rowsAlongAnchorPath`; `anchorRowReachedFrom`, whether it reaches the anchor; `rowsAbove`, the rows above a granted record) | — (used by `entitled`, the grant check, `pseudoRecords.ts`, and `admittedRecords/`) |
 | walk the delegation graph | `src/core/reachableFrom.ts` (`delegationReach`) | — (used by `reachableFrom` and `validateActionRule`'s cycle test) |
 | identify a row | `src/core/rowKeys.ts` (`identityColumnsOfRow`, `identityKeyOfRow`, `keyFromResourceAndColumns`), `src/core/recordId.ts` (`recordId`, `hasNoValue`: null, undefined or `''` is no value); on a walk, `src/core/evaluate.ts` (`identifyRowOncePerCheck`, once per row and resource in one check) | — (the hydrator and loop detection share one key) |
 | load rows | `src/helpers/hydration/hydrate.ts` (`loadLayer`, sole caller of `loadMany`), `layer.ts`, `declaredLists.ts`, `hydrationRun.ts` | — (the app's `loadMany` is called nowhere else; it is given a deduplicated batch of `where`s sharing the same key columns and `down`, and brings each resource's declared lists with the rows) |

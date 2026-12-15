@@ -19,7 +19,8 @@ const tableId = identity();
 // An entitlement's owner walk runs on a slice of the owner's table (its grants). The slice is a fresh object per walk, so for cycle detection it resolves back to the
 // table it was cut from: the same table re-entering the same node and action is a loop.
 const origin = new WeakMap<PermixLike, PermixLike>();
-export const permixId = (permix: PermixLike): number => tableId(origin.get(permix) ?? permix);
+export const originOf = (permix: PermixLike): PermixLike => origin.get(permix) ?? permix;
+export const permixId = (permix: PermixLike): number => tableId(originOf(permix));
 
 export const asOwner = (owner: PermixLike): PermixLike => {
   const slice: PermixLike = {

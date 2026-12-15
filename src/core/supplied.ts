@@ -3,6 +3,7 @@ import {
   type BridgeDictionary,
   endpointKey,
   type FieldMapSet,
+  indexBridges,
   type JoinedBridge,
   parseEndpointKey,
   type Row,
@@ -137,6 +138,22 @@ const suppliedSetAtRoot = (schemaMap: ResolvedSchemaMap, resource: string): Fiel
       ...(bridges ? { bridges } : {}),
     };
   });
+
+/** Build a bridge dictionary lazily once per call: a call that never crosses a bridge neither pays for nor crashes on it. */
+export const dictionaryOnceOver = (
+  bridges: JoinedBridge[],
+  bridgeData: Record<string, Row[]> | undefined,
+): (() => BridgeDictionary | undefined) => {
+  let built = false;
+  let dict: BridgeDictionary | undefined;
+  return () => {
+    if (!built) {
+      built = true;
+      dict = bridges.length ? indexBridges({ maps: {}, bridges }, bridgeData ?? {}) : undefined;
+    }
+    return dict;
+  };
+};
 
 /** The record a `{ rule }` at `resource` is checked on: its bridges to the supplied maps filled from `bridgeData`, and theirs in turn. */
 export const recordWithSuppliedData = (

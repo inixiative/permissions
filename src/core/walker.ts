@@ -1,4 +1,4 @@
-import { type BridgeDictionary, indexBridges, type JoinedBridge } from '@inixiative/json-rules';
+import { assertAdditionalRulesSource } from './additionalRules';
 import type { Algebra } from './algebra';
 import { evaluate, startOneCheck } from './evaluate';
 import { withExactStrings } from './exactStrings';
@@ -10,7 +10,11 @@ import { whyNameIsNoModel } from './resourceNames';
 import { issuesForRuleReadsOutsideLens } from './ruleReads';
 import type { ResolvedSchemaMap, SchemaMap } from './schemaMap';
 import { problemsOfBridges, problemsOfMapNames } from './schemaMapProblems';
-import { bridgesBetweenSuppliedMaps, bridgesWalkedFromRecords } from './supplied';
+import {
+  bridgesBetweenSuppliedMaps,
+  bridgesWalkedFromRecords,
+  dictionaryOnceOver,
+} from './supplied';
 import type { ActionRule, AdditionalRules, PermixLike, Row, Subject } from './types';
 import { validateActionRule } from './validateActionRule';
 import { schemaIssuesRefusedOnFirstUse, schemaRuleIssues } from './validateSchemaMap';
@@ -41,12 +45,12 @@ const assertMap = (schemaMap: ResolvedSchemaMap) =>
     return true;
   });
 
-export const makeWalker = <R extends string, T>(
-  declared: SchemaMap<R>,
-  algebra: Algebra<T>,
-  ignoreWheres = false,
-  additionalRules?: AdditionalRules,
-) => {
+/**
+ * Shared map setup and per-call validation for `makeWalker` and `makeRebacAdmittedRecords`:
+ * validates map names & annotations on creation, and on each call resolves, freezes/judges the map
+ * once, validates the resource name, and freezes/judges any inline rule object once per resource.
+ */
+export const makeCheckedMap = <R extends string>(declared: SchemaMap<R>) => {
   const whenMade = resolvedSchemaMap(declared);
   const [nameProblem] = problemsOfMapNames(whenMade);
   if (nameProblem) throw new Error(nameProblem);
@@ -55,52 +59,59 @@ export const makeWalker = <R extends string, T>(
   const inlineKeys = new WeakMap<object, Map<string, object>>();
   const inlineKey = (permissions: object, resource: string): object =>
     answerOnce(inlineKeys, permissions, resource, () => ({}));
+  return (resource: R, actionOrRule: ActionRule): ResolvedSchemaMap<R> => {
+    // why: resolved on each call, so a check made before the app replaced its rules follows the new ones
+    const schemaMap = resolvedSchemaMap(declared);
+    const why = whyNameIsNoModel(schemaMap, resource);
+    if (why) throw new Error(why);
+    assertMap(schemaMap);
+    if (typeof actionOrRule === 'object' && actionOrRule !== null)
+      freezeThenJudgeOnce(actionOrRule, inlineKey(schemaMap.permissions, resource), () => {
+        if (!validateActionRule(actionOrRule).ok) refuse('the rule asked');
+        const [outside] = issuesForRuleReadsOutsideLens(schemaMap, resource, actionOrRule);
+        if (outside) outsideLens(outside);
+        return true;
+      });
+    return schemaMap;
+  };
+};
+
+export const makeWalker = <R extends string, T>(
+  declared: SchemaMap<R>,
+  algebra: Algebra<T>,
+  ignoreWheres = false,
+  additionalRules?: AdditionalRules<R>,
+) => {
+  assertAdditionalRulesSource(additionalRules);
+  const checkMap = makeCheckedMap(declared);
   return (
     permix: PermixLike,
     subject: Subject<R>,
     actionOrRule: ActionRule,
     above?: ReadonlySet<Row>,
   ): T => {
-    // why: resolved on each call, so a check made before the app replaced its rules follows the new ones
-    const schemaMap = resolvedSchemaMap(declared);
-    const why = whyNameIsNoModel(schemaMap, subject.resource);
-    if (why) throw new Error(why);
-    assertMap(schemaMap);
-    if (typeof actionOrRule === 'object' && actionOrRule !== null)
-      freezeThenJudgeOnce(actionOrRule, inlineKey(schemaMap.permissions, subject.resource), () => {
-        if (!validateActionRule(actionOrRule).ok) refuse('the rule asked');
-        const [outside] = issuesForRuleReadsOutsideLens(schemaMap, subject.resource, actionOrRule);
-        if (outside) outsideLens(outside);
-        return true;
-      });
+    assertAdditionalRulesSource(subject.additionalRules);
+    const schemaMap = checkMap(subject.resource, actionOrRule);
     const record = subject.record;
-    // Each built lazily, once per check: a check that never crosses a bridge must not pay for, or
-    // be crashed by (indexBridges throws on malformed `bridgeData`), a dictionary it never reads.
-    const dictionaryOnceOver = (bridges: JoinedBridge[]) => {
-      let built = false;
-      let dict: BridgeDictionary | undefined;
-      return (): BridgeDictionary | undefined => {
-        if (!built) {
-          built = true;
-          dict = bridges.length
-            ? indexBridges({ maps: {}, bridges }, subject.bridgeData ?? {})
-            : undefined;
-        }
-        return dict;
-      };
-    };
-    const getDict = dictionaryOnceOver(bridgesWalkedFromRecords(schemaMap));
-    const suppliedDictionary = dictionaryOnceOver(bridgesBetweenSuppliedMaps(schemaMap));
+    const bridgeDictionary = dictionaryOnceOver(
+      bridgesWalkedFromRecords(schemaMap),
+      subject.bridgeData,
+    );
+    const suppliedDictionary = dictionaryOnceOver(
+      bridgesBetweenSuppliedMaps(schemaMap),
+      subject.bridgeData,
+    );
+    const additionalRuleSources = [additionalRules, subject.additionalRules];
     return withExactStrings(() =>
       evaluate(
         {
           schemaMap,
-          getDict,
+          bridgeDictionary,
           suppliedDictionary,
           ...(subject.bridgeData ? { bridgeData: subject.bridgeData } : {}),
           algebra,
           ignoreWheres,
-          ...(additionalRules ? { additionalRules } : {}),
+          additionalRuleSources,
           idField: idField(),
           oneCheck: startOneCheck(),
           ...(above ? { above } : {}),
