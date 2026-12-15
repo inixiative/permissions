@@ -1,4 +1,5 @@
 import type { Condition } from '@inixiative/json-rules';
+import { withExactStrings } from '../exactStrings';
 import type { SchemaMap } from '../schemaMap';
 import type { CheckOptions, PermixLike, Subject } from '../types';
 import { makeCheckedMap } from '../walker';
@@ -6,9 +7,14 @@ import { reflectAdmittedRecords } from './reflectRecords';
 
 export { ReflectionRefusal } from './errors';
 
+export type AdmittedRecordsSubject<R extends string = string> = Pick<
+  Subject<R>,
+  'resource' | 'bridgeData'
+> & { record?: never };
+
 export type RebacAdmittedRecords<R extends string = string> = (
   permix: PermixLike,
-  subject: Pick<Subject<R>, 'resource'> & { record?: never; bridgeData?: never },
+  subject: AdmittedRecordsSubject<R>,
   action: string,
 ) => Condition;
 
@@ -22,10 +28,19 @@ export const makeRebacAdmittedRecords = <R extends string = string>(
 ): RebacAdmittedRecords<R> => {
   const checkedMap = makeCheckedMap(schemaMap);
   return (permix, subject, action) => {
-    if ('record' in subject || 'bridgeData' in subject)
-      throw new TypeError('admittedRecords takes a resource without a record or bridgeData');
+    if ('record' in subject)
+      throw new TypeError('admittedRecords takes a subject without a record');
     if (typeof action !== 'string') throw new TypeError('admittedRecords takes a named action');
-    const { resource } = subject;
-    return reflectAdmittedRecords(checkedMap(resource), permix, resource, action, additionalRules);
+    const { resource, bridgeData } = subject;
+    return withExactStrings(() =>
+      reflectAdmittedRecords(
+        checkedMap(resource),
+        permix,
+        resource,
+        action,
+        additionalRules,
+        bridgeData,
+      ),
+    );
   };
 };

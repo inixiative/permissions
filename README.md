@@ -188,7 +188,7 @@ asked for every record the walk reaches. `check` ORs each rule with the schema r
 own rule, so it only widens, and it cannot add an action the schema lacks. Each rule is validated
 before it is merged, exactly as a row rule is. `makeRebacPaths` and `makeCanGrantEntitlement`
 take the same option. Pass it to `makeRebacAdmittedRecords` too. A rule that needs a record makes
-reflection return `requiresCheck` for non-superadmin holders. Validate each rule with `validateActionRule` before the app saves it, giving
+reflection throw `ReflectionRefusal` for non-superadmin holders. Validate each rule with `validateActionRule` before the app saves it, giving
 the other rule sets that reach the record so a cycle through them is caught:
 
 ```ts
@@ -1255,7 +1255,7 @@ const condition = admittedRecords(permix, { resource }, action);
 ```
 
 `makeRebacAdmittedRecords` returns a `RebacAdmittedRecords` function. It takes a named
-action and rejects subjects containing `record` or `bridgeData`. It returns a json-rules
+action and an optional `bridgeData` map (rejecting `record`). It returns a json-rules
 `Condition`, or throws `ReflectionRefusal` (with `path` and `reason`) when the policy
 needs each record checked.
 
@@ -1301,15 +1301,19 @@ Even an unconditional item grant needs at least one item.
 ### When reflection refuses
 
 Reflection supports tables from `createPermissions` with boolean grants, required
-string keys, action delegation, positive groups, local to-one walks and one declared
-list per path. Comparisons cover required string and enum columns with literal `equals`
-or `in`, and required booleans with literal `equals`. String comparisons stay exact.
-The same limits apply to entitlement conditions and the grantors' policies.
+string keys, action delegation, positive groups, local to-one walks (including
+polymorphic relations and polymorphic entitlement anchors), one declared list per path,
+and supplied `bridgeData` (pure supplied comparisons, supplied value paths, and supplied
+list arms). Comparisons cover scalar and enum columns (single or dotted to-one paths,
+required or nullable) with `exists`, null checks (`equals: null`), literal `equals` /
+`in` (strings, enums, booleans), and positive ordered `DateOperator`s on `DateTime`
+columns. String comparisons stay exact. The same limits apply to entitlement conditions
+(which never read supplied rows) and the grantors' policies.
 
 When a policy cannot be reflected without checking records, `admittedRecords` throws
 `ReflectionRefusal` carrying `path` and `reason`. Examples include stored rules,
-`additionalRules`, callbacks, custom `PermixLike` implementations, supplied data, bridge
-hops, polymorphic hops, recursion and expansion beyond the work limit. One unsupported
+`additionalRules`, callbacks, custom `PermixLike` implementations, joined cross-map
+bridge hops, recursion and expansion beyond the depth or work limit. One unsupported
 branch is enough, even inside an OR. The usual schema map validation errors still throw.
 Superadmins retain their normal access.
 

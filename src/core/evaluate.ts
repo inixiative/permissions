@@ -264,7 +264,7 @@ const walkActionRules = <R extends string, T>(
 };
 
 // An item of a supplied list has no actions: only its rules, in any and all, hold on it.
-const holdsOnSuppliedRow = (rule: ActionRule, row: Row): boolean => {
+export const holdsOnSuppliedRow = (rule: ActionRule, row: Row): boolean => {
   if (typeof rule === 'boolean') return rule;
   if (rule === null || typeof rule !== 'object') return false;
   if ('rule' in rule) return checkRule(rule.rule, row) === true;

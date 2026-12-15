@@ -1,12 +1,14 @@
 ## 0.31.0 — reflect admitted records for a holder
 
-- `makeRebacAdmittedRecords(schemaMap, options)` builds `admittedRecords(permix, { resource }, action)`.
+- `makeRebacAdmittedRecords(schemaMap, options)` builds `admittedRecords(permix, { resource, bridgeData? }, action)`.
   Use the same schema map and options as `makeRebacCheck` and `makeRebacPaths`.
-  Returns a json-rules `Condition` for supported policies (including required scalar and enum
-  columns, declared list checks, and anchored entitlements backed by each grantor's permissions),
+  Returns a json-rules `Condition` for supported policies (including polymorphic `{ rel }` walks
+  and polymorphic entitlement anchors, dotted to-one field paths, required and nullable scalar/enum
+  columns, `exists`, null checks, positive `DateOperator`s, supplied `bridgeData` folding and path
+  substitution, declared list checks, and anchored entitlements backed by each grantor's permissions),
   or throws `ReflectionRefusal` (with `path` and `reason`) when a policy requires per-record
   checks. Delegates condition folding and traversal to `@inixiative/json-rules` `andCondition`,
-  `orCondition`, `conditionShape`, and `mapCondition`.
+  `orCondition`, `conditionShape`, `mapCondition`, and `declaredEnumValues`.
 
 ## 0.30.0 — layer-by-layer `hydrateMany` and batched `loadMany`
 

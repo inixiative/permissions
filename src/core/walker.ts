@@ -1,4 +1,3 @@
-import { type BridgeDictionary, indexBridges, type JoinedBridge } from '@inixiative/json-rules';
 import type { Algebra } from './algebra';
 import { evaluate, startOneCheck } from './evaluate';
 import { withExactStrings } from './exactStrings';
@@ -10,7 +9,11 @@ import { whyNameIsNoModel } from './resourceNames';
 import { issuesForRuleReadsOutsideLens } from './ruleReads';
 import type { ResolvedSchemaMap, SchemaMap } from './schemaMap';
 import { problemsOfBridges, problemsOfMapNames } from './schemaMapProblems';
-import { bridgesBetweenSuppliedMaps, bridgesWalkedFromRecords } from './supplied';
+import {
+  bridgesBetweenSuppliedMaps,
+  bridgesWalkedFromRecords,
+  dictionaryOnceOver,
+} from './supplied';
 import type { ActionRule, AdditionalRules, PermixLike, Row, Subject } from './types';
 import { validateActionRule } from './validateActionRule';
 import { schemaIssuesRefusedOnFirstUse, schemaRuleIssues } from './validateSchemaMap';
@@ -82,23 +85,11 @@ export const makeWalker = <R extends string, T>(
         return true;
       });
     const record = subject.record;
-    // Each built lazily, once per check: a check that never crosses a bridge must not pay for, or
-    // be crashed by (indexBridges throws on malformed `bridgeData`), a dictionary it never reads.
-    const dictionaryOnceOver = (bridges: JoinedBridge[]) => {
-      let built = false;
-      let dict: BridgeDictionary | undefined;
-      return (): BridgeDictionary | undefined => {
-        if (!built) {
-          built = true;
-          dict = bridges.length
-            ? indexBridges({ maps: {}, bridges }, subject.bridgeData ?? {})
-            : undefined;
-        }
-        return dict;
-      };
-    };
-    const getDict = dictionaryOnceOver(bridgesWalkedFromRecords(schemaMap));
-    const suppliedDictionary = dictionaryOnceOver(bridgesBetweenSuppliedMaps(schemaMap));
+    const getDict = dictionaryOnceOver(bridgesWalkedFromRecords(schemaMap), subject.bridgeData);
+    const suppliedDictionary = dictionaryOnceOver(
+      bridgesBetweenSuppliedMaps(schemaMap),
+      subject.bridgeData,
+    );
     return withExactStrings(() =>
       evaluate(
         {
