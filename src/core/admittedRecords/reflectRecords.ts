@@ -23,17 +23,20 @@ import { asOwner, permixId } from '../identity';
 import {
   lensesAtRow,
   type PositionUnderListItem,
+  walkListPath,
   whyEntitlementWhereLeavesLens,
   whyRelationPathCannotBeWalked,
+  withoutOuterScope,
 } from '../lens';
 import { grantsOf } from '../permix';
-import { listOf, relationOf } from '../relations';
+import { relationOf } from '../relations';
 import { fieldOfResource, modelOfResource } from '../resourceNames';
 import type { ResolvedSchemaMap } from '../schemaMap';
+import { scopeToCurrentElement } from '../scopeToCurrentElement';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from '../supplied';
 import type { ActionRule, AdditionalRules, Entitlement, PermixLike, Row } from '../types';
 import { type InvalidStoredRule, ReflectionRefusal } from './errors';
-import { idMatchCondition, reflectCondition, scopeToCurrentElement } from './reflectCondition';
+import { idMatchCondition, reflectCondition } from './reflectCondition';
 
 type Position = {
   hopPath: string;
@@ -335,6 +338,7 @@ const reflectNamedAction = <R extends string>(
             return true;
           })
         : rawAdditionalRules;
+    const actionAt: Position = at.under?.outer ? { ...at, under: withoutOuterScope(at.under) } : at;
     const rowRuleArms = rowShapes?.length
       ? reflectRowRulesForAction(
           context,
@@ -343,18 +347,18 @@ const reflectNamedAction = <R extends string>(
           action,
           rowShapes,
           additionalRuleMaps,
-          at,
+          actionAt,
         )
       : [];
     const entitlements = entitlementsForAction(context.schemaMap, permix, resource, action);
 
     return orCondition([
       directCondition,
-      reflectRule(context, permix, resource, schemaRule, at),
-      ...additionalRules.map((rule) => reflectRule(context, permix, resource, rule, at)),
+      reflectRule(context, permix, resource, schemaRule, actionAt),
+      ...additionalRules.map((rule) => reflectRule(context, permix, resource, rule, actionAt)),
       ...rowRuleArms,
       ...entitlements.map((entitlement) =>
-        reflectEntitlement(context, entitlement, resource, action, at),
+        reflectEntitlement(context, entitlement, resource, action, actionAt),
       ),
     ]);
   } finally {
@@ -379,12 +383,18 @@ export const reflectRule = <R extends string>(
     if (at.under) return false;
     if (suppliedModelAt(context.schemaMap, pathSegments(rule.rel)[0] ?? ''))
       return holdsOnSuppliedList(rule, suppliedRowFor(context, resource));
-    const list = listOf(context.schemaMap, resource, rule.rel);
-    if (!list) return false;
-    const itemCondition = reflectRule(context, permix, list.resource, rule.condition, {
-      hopPath: at.hopPath ? `${at.hopPath}.${rule.rel}[]` : `${rule.rel}[]`,
-      under: { list: `${resource}.${rule.rel}`, listRelation: list, prefix: [] },
-    });
+    const walked = walkListPath(context.schemaMap, resource, rule.rel);
+    if ('code' in walked) return false;
+    const itemCondition = reflectRule(
+      context,
+      permix,
+      walked.listRelation.resource as R,
+      rule.condition,
+      {
+        hopPath: at.hopPath ? `${at.hopPath}.${rule.rel}[]` : `${rule.rel}[]`,
+        under: walked.under,
+      },
+    );
     if (itemCondition === false) return false;
     return {
       field: rule.rel,
@@ -405,7 +415,7 @@ export const reflectRule = <R extends string>(
       return false;
     const segments = rule.rel.split('.');
     let currentResource: R = resource;
-    let currentUnder = at.under;
+    let currentUnder = at.under ? withoutOuterScope(at.under) : undefined;
     for (const segment of segments) {
       const hop = bridgeHop(bridgesWalkedFromRecords(context.schemaMap), currentResource, segment);
       if (hop) {

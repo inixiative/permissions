@@ -1,3 +1,24 @@
+## 0.32.0 — dotted `ListCheck.rel` prefixes and lexical `$$.` outer-record scope
+
+- **To-one prefixes on `ListCheck.rel`:** a record list arm may now walk followed to-one relations
+  before a declared list (for example `{ rel: 'artifact.artifactEffectivePermissions',
+  arrayOperator: 'any', condition }`). `validateSchemaMap`, `lensesAtListItem`, `makeRebacCheck`,
+  `makeRebacPaths`, and `makeRebacAdmittedRecords` all walk the prefix against the outer record's
+  lens and require the terminal field to be a declared `/// @permissions(down: [...])` list.
+- **Lexical `$$.` outer-record references inside list arms:** a `{ rule }` lexically inside a record
+  `ListCheck`'s `condition` may compare item fields against the outer record using json-rules' `$$.`
+  scope prefix (depth 2, e.g. `path: '$$.version'` or `field: '$$.fileVersion.version'`), while bare
+  value `{ path }` refs continue to read the list item and its supplied rows.
+  - Strictly lexical: `$$.` never crosses a named action delegation or `{ rel, action }` hop,
+    leaving `walkAction` memoization and standalone action validation untouched.
+  - Validated against the outer record's unmodified lens (refusing undeclared fields, list re-entry
+    via `$$.`, supplied models via `$$.`, relations used as value refs, and depth > 2), with
+    scope-separated positivity (`exists` and `rowKey` in one scope cannot satisfy the other).
+  - `makeRebacAdmittedRecords` reflects dotted list prefixes without `$$.` into `toPrisma`-ready
+    conditions, and fails closed with `ReflectionRefusal('unsupported_condition')` on any rule
+    referencing `$$.` (since `toPrisma`/`toSql` cannot compile outer-scope references).
+  - Exports `type ListOuterScope` alongside `PositionUnderListItem`.
+
 ## 0.31.0 — `makeRebacAdmittedRecords` and declarative `AdditionalRules`
 
 Breaking, with no compatibility path (no users). Requires `@inixiative/json-rules` `^4.10.0`.

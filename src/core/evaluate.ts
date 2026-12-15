@@ -1,5 +1,6 @@
 import { own } from '@inixiative/field-map';
 import {
+  ArrayOperator,
   type BridgeDictionary,
   check as checkRule,
   pathSegments,
@@ -16,11 +17,18 @@ import { bridgeHop, lookupFar } from './bridgeHop';
 import { entitled } from './entitled';
 import { answerOnce } from './freezeThenJudgeOnce';
 import { permixId, rowId } from './identity';
-import { lensesAtRow, type PositionUnderListItem, whyRelationPathCannotBeWalked } from './lens';
+import {
+  lensesAtRow,
+  type PositionUnderListItem,
+  walkListPath,
+  whyRelationPathCannotBeWalked,
+  withoutOuterScope,
+} from './lens';
 import { recordId } from './recordId';
-import { listOf, relationOf } from './relations';
+import { relationOf } from './relations';
 import { identityKeyOfRow } from './rowKeys';
 import type { ResolvedSchemaMap } from './schemaMap';
+import { prepareListItemRule } from './scopeToCurrentElement';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from './supplied';
 import type { ActionRule, AdditionalRules, ListCheck, PermixLike, Row } from './types';
 
@@ -45,6 +53,8 @@ export type Walk<R extends string, T = boolean> = {
   above?: ReadonlySet<Row>;
   /** The item's lens node once the walk has crossed a list: a missing column is unknown, a bridge denies, the first pass counts nothing. */
   under?: PositionUnderListItem;
+  /** The outer record in scope for `$$.` inside a list arm's own `condition` (cleared on action or `{ rel }` hops). */
+  outerRecord?: Row;
   /** The engine's id field, read once per check. */
   idField: string;
   /** Relation hops crossed on this path: a node met again after one is a data loop, which denies. */
@@ -178,8 +188,17 @@ const walkAction = <R extends string, T>(
     ]);
   const walkRules = () => {
     visited.set(key, hops);
+    // why: `$$.` outer scope is lexical to a list arm's own `condition` and never crosses an action boundary
+    const actionWalk =
+      walk.outerRecord !== undefined || walk.under?.outer !== undefined
+        ? {
+            ...walk,
+            outerRecord: undefined,
+            ...(walk.under ? { under: withoutOuterScope(walk.under) } : {}),
+          }
+        : walk;
     try {
-      return walkActionRules(walk, permix, resource, record, actionOrRule, visited);
+      return walkActionRules(actionWalk, permix, resource, record, actionOrRule, visited);
     } finally {
       visited.delete(key);
     }
@@ -292,6 +311,9 @@ export const holdsOnSuppliedList = (rule: ListCheck, filled: Row): boolean => {
   );
 };
 
+// Non-column key used solely to hand json-rules a 2-element scope stack `[outerRecord, item]` without cloning prefixes.
+const SYNTHETIC_LIST_KEY = '\u0000';
+
 const walkRule = <R extends string, T>(
   walk: Walk<R, T>,
   permix: PermixLike,
@@ -314,19 +336,37 @@ const walkRule = <R extends string, T>(
       );
       return holdsOnSuppliedList(rule, filled) ? algebra.unit : algebra.none;
     }
-    const list = listOf(walk.schemaMap, resource, rule.rel);
-    const items = record[rule.rel];
-    if (!list || !Array.isArray(items)) return algebra.none;
+    const walked = walkListPath(walk.schemaMap, resource, rule.rel);
+    if ('code' in walked) return algebra.none;
+    let hostRecord: Row = record;
+    for (const segment of walked.toOnePrefix) {
+      const related = hostRecord[segment] as Row | null | undefined;
+      if (!related || Array.isArray(related)) return algebra.none;
+      hostRecord = related;
+    }
+    const items = hostRecord[walked.listField];
+    if (!Array.isArray(items)) return algebra.none;
     const under: Walk<R, T> = {
       ...walk,
-      under: { list: `${resource}.${rule.rel}`, listRelation: list, prefix: [] },
+      under: walked.under,
+      outerRecord: record,
       hops: (walk.hops ?? 0) + 1,
       ...(walk.above ? { above: noRows } : {}),
     };
     return algebra.any(
       items
         .filter((item): item is Row => isPlainObject(item))
-        .map((item) => () => evaluate(under, permix, list.resource, item, rule.condition, visited)),
+        .map(
+          (item) => () =>
+            evaluate(
+              under,
+              permix,
+              walked.listRelation.resource as R,
+              item,
+              rule.condition,
+              visited,
+            ),
+        ),
     );
   }
   if ('rel' in rule && 'action' in rule) {
@@ -363,8 +403,16 @@ const walkRule = <R extends string, T>(
         currentResource = next.resource;
       }
     }
-    const under = walk.under && { ...walk.under, prefix: [...walk.under.prefix, ...walked] };
-    const hopped = { ...walk, hops: (walk.hops ?? 0) + 1, ...(under ? { under } : {}) };
+    const under = walk.under && {
+      ...withoutOuterScope(walk.under),
+      prefix: [...walk.under.prefix, ...walked],
+    };
+    const hopped = {
+      ...walk,
+      outerRecord: undefined,
+      hops: (walk.hops ?? 0) + 1,
+      ...(under ? { under } : {}),
+    };
     return evaluate(hopped, permix, currentResource, current, rule.action, visited);
   }
 
@@ -376,6 +424,19 @@ const walkRule = <R extends string, T>(
       walk.bridgeData,
       walk.suppliedDictionary(),
     );
+    if (walk.under?.outer && walk.outerRecord) {
+      const { scoped, outerPaths } = prepareListItemRule(rule.rule);
+      if (outerPaths.length > 0) {
+        const wrapped = {
+          field: SYNTHETIC_LIST_KEY,
+          arrayOperator: ArrayOperator.any,
+          condition: scoped,
+        };
+        return checkRule(wrapped, { ...walk.outerRecord, [SYNTHETIC_LIST_KEY]: [filled] }) === true
+          ? algebra.unit
+          : algebra.none;
+      }
+    }
     return checkRule(rule.rule, filled) === true ? algebra.unit : algebra.none;
   }
   if ('any' in rule) {

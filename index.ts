@@ -12,6 +12,7 @@ export {
 } from './src/core/kindRules';
 export {
   type LensesAtRow,
+  type ListOuterScope,
   lensesAtListItem,
   lensesAtRow,
   type PositionUnderListItem,
