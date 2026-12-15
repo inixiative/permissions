@@ -12,7 +12,6 @@ import {
 import { idField } from './recordId';
 import { resolvedSchemaMap } from './resolvedSchemaMap';
 import { issuesForRuleReadsOutsideLens, whyResourceIsNoPlaceForARule } from './ruleReads';
-import { namespaceOuterScopeFields, stripOuterScopeSentinel } from './scopeToCurrentElement';
 import type { ActionRule } from './types';
 
 const hasOnly = (node: Record<string, unknown>, keys: string[]): boolean =>
@@ -21,7 +20,6 @@ const hasOnly = (node: Record<string, unknown>, keys: string[]): boolean =>
 const arrayOperators: readonly unknown[] = Object.values(ArrayOperator);
 
 const listIssues = (node: Record<string, unknown>, path: string): ValidationIssue[] => {
-  const fromSuppliedRow = typeof node.rel === 'string' && node.rel.split('.')[0]?.includes(':');
   if (
     typeof node.rel !== 'string' ||
     node.rel === '' ||
@@ -47,41 +45,10 @@ const listIssues = (node: Record<string, unknown>, path: string): ValidationIssu
       : [{ path, code: 'actionRule', message: '`arrayOperator` is `any`' }];
   if (!('condition' in node))
     return [{ path, code: 'actionRule', message: '`condition` is the rule judged on each item' }];
-  return issues(node.condition, `${path}.condition`, !fromSuppliedRow);
+  return issues(node.condition, `${path}.condition`);
 };
 
-const ruleLeafIssues = (rule: unknown, path: string, inList: boolean): ValidationIssue[] => {
-  const checked = inList ? namespaceOuterScopeFields(rule) : rule;
-  const direct = validateRule(checked, { positive: true, rowKey: idField() }).errors;
-  if (!inList || !direct.some((issue) => issue.code === 'scope_out_of_bounds'))
-    return direct.map((issue) => ({
-      ...issue,
-      message: inList ? stripOuterScopeSentinel(issue.message) : issue.message,
-      path: `${path}.rule${issue.path.slice(1)}`,
-    }));
-  // why: a `{ rule }` lexically inside a record list arm has depth 2 (`$$.` reads the outer record),
-  // so only `scope_out_of_bounds` is re-judged at depth 2 while all shape/positivity checks come from `direct`.
-  const nonScope = direct
-    .filter((issue) => issue.code !== 'scope_out_of_bounds')
-    .map((issue) => ({
-      ...issue,
-      message: stripOuterScopeSentinel(issue.message),
-      path: `${path}.rule${issue.path.slice(1)}`,
-    }));
-  const depthTwoScope = validateRule({
-    field: '_',
-    arrayOperator: ArrayOperator.any,
-    condition: rule,
-  })
-    .errors.filter((issue) => issue.code === 'scope_out_of_bounds')
-    .map((issue) => ({
-      ...issue,
-      path: `${path}.rule${issue.path.replace(/^\$\.condition/, '')}`,
-    }));
-  return [...depthTwoScope, ...nonScope];
-};
-
-const issues = (rule: unknown, path: string, inList = false): ValidationIssue[] => {
+const issues = (rule: unknown, path: string): ValidationIssue[] => {
   if (rule === null || typeof rule === 'string' || typeof rule === 'boolean') return [];
   if (!isPlainObject(rule)) return [{ path, code: 'actionRule', message: 'not an action rule' }];
   const node = rule as Record<string, unknown>;
@@ -91,12 +58,16 @@ const issues = (rule: unknown, path: string, inList = false): ValidationIssue[] 
       : [{ path, code: 'actionRule', message: '`rel` and `action` are strings' }];
   if ('arrayOperator' in node && hasOnly(node, ['rel', 'arrayOperator', 'condition']))
     return listIssues(node, path);
-  if ('rule' in node && hasOnly(node, ['rule'])) return ruleLeafIssues(node.rule, path, inList);
+  if ('rule' in node && hasOnly(node, ['rule']))
+    return validateRule(node.rule, { positive: true, rowKey: idField() }).errors.map((issue) => ({
+      ...issue,
+      path: `${path}.rule${issue.path.slice(1)}`,
+    }));
   for (const key of ['any', 'all'] as const)
     if (key in node && hasOnly(node, [key]))
       return Array.isArray(node[key])
         ? (node[key] as unknown[]).flatMap((child, index) =>
-            issues(child, `${path}.${key}[${index}]`, inList),
+            issues(child, `${path}.${key}[${index}]`),
           )
         : [{ path, code: 'actionRule', message: `\`${key}\` is an array` }];
   return [{ path, code: 'actionRule', message: 'not an action rule' }];

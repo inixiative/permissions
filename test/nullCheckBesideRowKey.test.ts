@@ -247,7 +247,9 @@ describe('a null check beside its row key', () => {
       actions: { read: true },
       where,
     });
-    expect(entitlementProblem(entry(isNull('source') as never))).toMatch(/nullCheck|row's `id`/);
+    expect(entitlementProblem(entry(isNull('source') as never))).toMatch(
+      /nullCheck|field: 'id', operator: 'exists'/,
+    );
     expect(
       entitlementProblem(entry({ all: [exists('id'), isNull('source')] } as never)),
     ).toBeNull();
