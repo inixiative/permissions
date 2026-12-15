@@ -4,8 +4,8 @@ import {
   type ActionRule,
   createPermissions,
   type EntitlementEntry,
+  makeRebacAdmittedRecords,
   makeRebacCheck,
-  makeRebacCondition,
   makeRebacPaths,
   type PermixLike,
   type Row,
@@ -87,8 +87,8 @@ const documents = [
 
 const compare = (schemaMap: SchemaMap, actor: PermixLike, rows: Row[], expected: string[]) => {
   const check = makeRebacCheck(schemaMap);
-  const toCondition = makeRebacCondition(schemaMap);
-  const result = toCondition(actor, { resource: document }, 'read');
+  const admittedRecords = makeRebacAdmittedRecords(schemaMap);
+  const result = admittedRecords(actor, { resource: document }, 'read');
   if (result.kind === 'requiresCheck') throw new Error(`${result.path}: ${result.reason}`);
   const admitted = rows.filter((record) => {
     const allowed = check(actor, { resource: document, record }, 'read');
@@ -99,24 +99,24 @@ const compare = (schemaMap: SchemaMap, actor: PermixLike, rows: Row[], expected:
   return result.condition;
 };
 
-describe('makeRebacCondition', () => {
+describe('makeRebacAdmittedRecords', () => {
   test('the three factories share the policy and only the row checks take a record', () => {
     const schemaMap = schema(null);
     const options = { additionalRules: () => [{ read: true }] };
     const check = makeRebacCheck(schemaMap, options);
     const paths = makeRebacPaths(schemaMap, options);
-    const toCondition = makeRebacCondition(schemaMap, options);
+    const admittedRecords = makeRebacAdmittedRecords(schemaMap, options);
     const actor = createPermissions();
     const subject = { resource: document, record: row('a', null) };
-    expect(check).not.toHaveProperty('toCondition');
+    expect(check).not.toHaveProperty('admittedRecords');
     expect(check(actor, subject, 'read')).toBe(true);
     expect(paths(actor, subject, 'read')).toHaveLength(1);
-    expect(toCondition(actor, { resource: document }, 'read').kind).toBe('requiresCheck');
+    expect(admittedRecords(actor, { resource: document }, 'read').kind).toBe('requiresCheck');
   });
 
   test('reflection rejects a concrete subject, supplied data, and inline rules', () => {
-    const toCondition = makeRebacCondition<typeof document>(schema(null));
-    type Target = Parameters<typeof toCondition>[1];
+    const admittedRecords = makeRebacAdmittedRecords<typeof document>(schema(null));
+    type Target = Parameters<typeof admittedRecords>[1];
     expectTypeOf<Target['resource']>().toEqualTypeOf<typeof document>();
     expectTypeOf<{ resource: typeof document; record: Row }>().not.toMatchTypeOf<Target>();
     expectTypeOf<{
@@ -127,11 +127,11 @@ describe('makeRebacCondition', () => {
     const subject = { resource: document };
     for (const extra of [{ record: row('a', null) }, { bridgeData: {} }, { record: undefined }]) {
       expect(() =>
-        Reflect.apply(toCondition, undefined, [actor, { ...subject, ...extra }, 'read']),
+        Reflect.apply(admittedRecords, undefined, [actor, { ...subject, ...extra }, 'read']),
       ).toThrow(TypeError);
     }
     expect(() =>
-      Reflect.apply(toCondition, undefined, [actor, subject, { rule: visible }]),
+      Reflect.apply(admittedRecords, undefined, [actor, subject, { rule: visible }]),
     ).toThrow(TypeError);
   });
 
@@ -184,8 +184,8 @@ describe('makeRebacCondition', () => {
 });
 
 const requiresCheck = (schemaMap: SchemaMap, actor: PermixLike, action = 'read') => {
-  const toCondition = makeRebacCondition(schemaMap);
-  const answer = toCondition(actor, { resource: document }, action);
+  const admittedRecords = makeRebacAdmittedRecords(schemaMap);
+  const answer = admittedRecords(actor, { resource: document }, action);
   expect(answer).toMatchObject({
     kind: 'requiresCheck',
     reason: expect.any(String),
@@ -303,8 +303,8 @@ test('opaque, modified, callback and stored policies decline without executing u
     throw new Error('callback called');
   };
   requiresCheck(schemaMap, { check: unexpected });
-  const toCondition = makeRebacCondition(schemaMap, { additionalRules: unexpected });
-  expect(toCondition(actor, { resource: document }, 'read').kind).toBe('requiresCheck');
+  const admittedRecords = makeRebacAdmittedRecords(schemaMap, { additionalRules: unexpected });
+  expect(admittedRecords(actor, { resource: document }, 'read').kind).toBe('requiresCheck');
   const stored = schema(inSpace);
   stored.fieldMaps.db = {
     models: { ...models, Space: { fields: { id: text, permissionRules: text } } },
@@ -327,8 +327,8 @@ test('reserved names and incomplete id metadata refuse, superadmin still bypasse
   requiresCheck(schemaMap, actor);
   actor.setSuperadmin(true);
   compare(schemaMap, actor, [row('a', null)], ['a']);
-  const toCondition = makeRebacCondition(schemaMap);
-  expect(() => toCondition(actor, { resource: 'db:Missing' }, 'read')).toThrow();
+  const admittedRecords = makeRebacAdmittedRecords(schemaMap);
+  expect(() => admittedRecords(actor, { resource: 'db:Missing' }, 'read')).toThrow();
 });
 
 test('empty groups, configured keys, and refusal of keys parsed as paths', async () => {
@@ -468,9 +468,9 @@ test('a grant-only lookup needs no relation expansion for an unused deep model',
   );
   const schemaMap: SchemaMap = { fieldMaps: { db: { models: chain } }, permissions: {} };
   const check = makeRebacCheck(schemaMap);
-  const toCondition = makeRebacCondition(schemaMap);
+  const admittedRecords = makeRebacAdmittedRecords(schemaMap);
   const actor = createPermissions();
-  expect(toCondition(actor, { resource: 'db:Layer0' }, 'read')).toEqual({
+  expect(admittedRecords(actor, { resource: 'db:Layer0' }, 'read')).toEqual({
     kind: 'exact',
     condition: false,
   });
@@ -486,10 +486,10 @@ test('a grant-only lookup needs no relation expansion for an unused deep model',
   );
   const record = { id: 'x', spaceId: 'y', space: { id: 'y', spaceId: null, space: null } };
   expect(check(actor, { resource: 'db:Layer0', record }, 'read')).toBe(true);
-  const result = toCondition(actor, { resource: 'db:Layer0' }, 'read');
+  const result = admittedRecords(actor, { resource: 'db:Layer0' }, 'read');
   expect(result.kind === 'exact' && checkRule(result.condition, record) === true).toBe(true);
   actor.setSuperadmin(true);
-  expect(toCondition(actor, { resource: 'db:Layer0' }, 'read')).toEqual({
+  expect(admittedRecords(actor, { resource: 'db:Layer0' }, 'read')).toEqual({
     kind: 'exact',
     condition: true,
   });
@@ -555,6 +555,150 @@ test('unrelated empty suffixes do not disable reflection and colons in row IDs s
 test('unqualified resources cannot silently reflect a scoped grant as false', async () => {
   const actor = createPermissions();
   await actor.setup([{ resource: 'Document', id: 'a', actions: { read: true } }]);
-  const reflect = makeRebacCondition(schema(null));
-  expect(() => reflect(actor, { resource: 'Document' }, 'read')).toThrow();
+  const admittedRecords = makeRebacAdmittedRecords(schema(null));
+  expect(() => admittedRecords(actor, { resource: 'Document' }, 'read')).toThrow();
+});
+
+test('unknown keys on an entitlement logical group fall back to requiresCheck', async () => {
+  const owner = createPermissions();
+  await owner.setup({ resource: document, actions: { read: true } });
+  const actor = createPermissions();
+  await actor.setup(
+    {
+      anchor: { resource: space, id: 's1', path: 'space' },
+      resource: document,
+      actions: { read: true },
+      where: { all: [visible], unknownKey: true } as unknown as typeof visible,
+    },
+    { owner },
+  );
+  const admittedRecords = makeRebacAdmittedRecords(schema(null));
+  expect(admittedRecords(actor, { resource: document }, 'read')).toEqual({
+    kind: 'requiresCheck',
+    path: 'db:Document.read',
+    reason: 'unsupported rule metadata',
+  });
+});
+
+test('entitlement anchor path through a hydrate:false relation falls back to requiresCheck', async () => {
+  const owner = createPermissions();
+  await owner.setup({ resource: document, actions: { read: true } });
+  const actor = createPermissions();
+  await actor.setup(
+    {
+      anchor: { resource: space, id: 's1', path: 'unhydratedSpace' },
+      resource: document,
+      actions: { read: true },
+    },
+    { owner },
+  );
+  const unhydratedSchema: SchemaMap = {
+    fieldMaps: {
+      db: {
+        models: {
+          ...models,
+          Document: {
+            fields: {
+              ...models.Document.fields,
+              unhydratedSpace: {
+                ...spaceField,
+                annotations: { permissions: { hydrate: false } },
+              },
+            },
+          },
+        },
+      },
+    },
+    permissions: {
+      [document]: { actions: { read: null } },
+      [space]: { actions: { read: null } },
+    },
+  };
+  const admittedRecords = makeRebacAdmittedRecords(unhydratedSchema);
+  expect(admittedRecords(actor, { resource: document }, 'read')).toEqual({
+    kind: 'requiresCheck',
+    path: 'db:Document.read',
+    reason: 'unsupported relation unhydratedSpace',
+  });
+});
+
+test('getter-backed comparison options fall back to requiresCheck instead of leaking through', () => {
+  let reads = 0;
+  const rule = {
+    field: 'visibility',
+    operator: Operator.equals,
+    value: 'public',
+    get caseInsensitive() {
+      return ++reads > 1;
+    },
+    fuzzy: false,
+  };
+  const admittedRecords = makeRebacAdmittedRecords(schema({ rule }));
+  expect(admittedRecords(createPermissions(), { resource: document }, 'read')).toEqual({
+    kind: 'requiresCheck',
+    path: 'db:Document.read',
+    reason: 'unsupported comparison options',
+  });
+});
+
+test('required scalar columns marked @permissions(pseudoField: true) still reflect', () => {
+  const pseudoFieldSchema: SchemaMap = {
+    fieldMaps: {
+      db: {
+        models: {
+          ...models,
+          Document: {
+            fields: {
+              ...models.Document.fields,
+              visibility: { ...text, annotations: { permissions: { pseudoField: true } } },
+            },
+          },
+        },
+      },
+    },
+    permissions: {
+      [document]: { actions: { read: { rule: visible } } },
+      [space]: { actions: { read: null } },
+    },
+  };
+  compare(pseudoFieldSchema, createPermissions(), documents, ['c', 'e', 'f']);
+});
+
+test('entitlement where on a 23-level deep model reflects without expanding unrelated trees', async () => {
+  const chain = Object.fromEntries(
+    Array.from({ length: 23 }, (_, i) => [
+      `Layer${i}`,
+      {
+        fields: {
+          id: text,
+          visibility: text,
+          ...(i === 22 ? {} : { spaceId: text, space: { ...spaceField, type: `Layer${i + 1}` } }),
+        },
+      },
+    ]),
+  );
+  const deepSchema: SchemaMap = { fieldMaps: { db: { models: chain } }, permissions: {} };
+  const owner = createPermissions();
+  owner.setSuperadmin(true);
+  const actor = createPermissions();
+  await actor.setup(
+    {
+      resource: 'db:Layer0',
+      anchor: { path: 'space', resource: 'db:Layer1', id: 's1' },
+      where: visible,
+      actions: { read: true },
+    },
+    { owner },
+  );
+  const admittedRecords = makeRebacAdmittedRecords(deepSchema);
+  const result = admittedRecords(actor, { resource: 'db:Layer0' }, 'read');
+  expect(result.kind).toBe('exact');
+  if (result.kind === 'exact') {
+    expect(
+      checkRule(result.condition, { id: '1', visibility: 'public', space: { id: 's1' } }),
+    ).toBe(true);
+    expect(
+      checkRule(result.condition, { id: '2', visibility: 'private', space: { id: 's1' } }),
+    ).not.toBe(true);
+  }
 });

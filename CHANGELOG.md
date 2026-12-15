@@ -1,10 +1,12 @@
-## 0.31.0 — reflect an action over rows
+## 0.31.0 — reflect admitted records for a holder
 
-- `makeRebacCondition(schemaMap, options)` builds `toCondition(permix, { resource }, action)`.
-  Use the same schema and options as `makeRebacCheck` and `makeRebacPaths`.
-  The returned `RowReflection` carries a JSON Rules condition for supported policies or
-  `requiresCheck` with the reason and path. It includes declared list checks and anchored
-  entitlements backed by the current permissions of each grantor.
+- `makeRebacAdmittedRecords(schemaMap, options)` builds `admittedRecords(permix, { resource }, action)`.
+  Use the same schema map and options as `makeRebacCheck` and `makeRebacPaths`.
+  The returned `AdmittedRecordsReflection` carries a json-rules condition for supported
+  policies or `requiresCheck` with the reason and path. It includes declared list checks
+  and anchored entitlements backed by the current permissions of each grantor, and uses
+  `@inixiative/json-rules` `andCondition`, `orCondition`, `conditionShape`, and `mapCondition`
+  rather than hand-walking condition trees.
 
 ## 0.30.0 — layer-by-layer `hydrateMany` and batched `loadMany`
 

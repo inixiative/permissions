@@ -14,7 +14,7 @@ what.
 | Verb | Name | What it does |
 | --- | --- | --- |
 | check | `makeRebacCheck` | Build the check for a schema map (the field maps, the polymorphism registries, the bridges and the rules, in one object): may these permissions take this action on this record. |
-| reflect | `makeRebacCondition` | Build `toCondition(permix, { resource }, action)` to describe the matching rows as a JSON Rules condition or say why each row needs a check. |
+| reflect | `makeRebacAdmittedRecords` | Build `admittedRecords(permix, { resource }, action)` to reflect the records of a resource a holder is admitted to act on as a json-rules condition, or say why each record needs a check. |
 | check | `makeRebacPaths` | Build the same walk returning every path that admits the action, for attribution; throws `PathLimitError` past its limit. |
 | check a grant | `makeCanGrantEntitlement` | Build the grant check: may this writer hand out this entitlement on one pseudo record. |
 | install | `createPermissions` | Create a permix: the installed form of one holder's grants and entitlements that a check reads. |
@@ -55,10 +55,13 @@ what.
 | spell a relation tree | `src/core/lens.ts` (`spellEveryFollowedRelationChain`) | json-rules' model defaults enter each model once; every route is spelled under `root` here, as json-rules' docs say to. |
 | freeze, then judge once | `src/core/freezeThenJudgeOnce.ts` | `Object.freeze` nowhere else: a schema, an inline rule and a `where` are frozen by the one function that memoises their judgement. |
 | remember an answer by two keys | `src/core/freezeThenJudgeOnce.ts` (`answerOnce`) | — (used by `freezeThenJudgeOnce`, `reachableFrom`, `followedToOneRelationOrWhyNot`, the lenses built once per map, the supplied sets, the walker's inline-rule keys and the per-check row caches) |
+| validate and freeze a schema map on first use | `src/core/walker.ts` (`makeCheckedMap`) | — (shared by `makeWalker` and `makeRebacAdmittedRecords`) |
+| vouch for an installed permission table | `src/core/permix.ts` (`installedPermissions`) | — (returns a permix's grants, entitlements, and superadmin flag only while settled and unpatched) |
+| reflect admitted records for a holder | `src/core/reflectAdmittedRecords.ts` (`reflectAdmittedRecords`) | — (uses json-rules `andCondition`, `orCondition`, `conditionShape`, `mapCondition`, `prefixConditionFields`, field-map `isScalarField`, and `src/core/ruleReads.ts` `walkRelationPath`; never walks a json-rules `Condition` AST by hand) |
 | walk a rule | `src/core/evaluate.ts` (`evaluate`), entered through `src/core/walker.ts` (`makeWalker`) | — (one engine walk for `check`, `paths` and both grant passes) |
 | hop to a related row | `src/core/evaluate.ts` (`{ rel }` and the list arm), `src/core/bridgeHop.ts` (a bridge) | — |
 | remember a node's answer for one check | `src/core/evaluate.ts` (`walkAction`; `isNodeOnPath` is the counted test for a node on the path, `entitled`'s owner test included; a remembered answer's footprint is read against `visited` uncounted; the per-check state is `WhatOneCheckRemembers`) | — (a node reached after a hop: kept when no test in its walk found a node on the path, reused while no answer in its footprint is on the path; nothing outlives the check) |
-| consult an entitlement | `src/core/entitled.ts` (`entitled`) | — |
+| consult an entitlement | `src/core/entitled.ts` (`entitled`, `entitlementsForAction`) | — |
 | list the actions an entry holds | `src/core/actionsEntryHolds.ts` | — (used by the grant check and `coversEntitlement`) |
 | walk an anchor path on a record | `src/core/anchorPath.ts` (`rowsAlongAnchorPath`; `anchorRowReachedFrom`, whether it reaches the anchor; `rowsAbove`, the rows above a granted record) | — (used by `entitled`, the grant check and `pseudoRecords.ts`) |
 | walk the delegation graph | `src/core/reachableFrom.ts` (`delegationReach`) | — (used by `reachableFrom` and `validateActionRule`'s cycle test) |

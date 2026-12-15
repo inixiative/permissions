@@ -49,16 +49,16 @@ export type SetupOptions = { replace?: boolean; owner?: PermixLike };
 
 type PermissionState = Record<string, ActionState>;
 
-type Installed = {
+type InstalledPermissions = {
   grants: PermissionState;
   held: (resource: string, action: string) => readonly Entitlement[];
   superadmin: boolean;
 };
 
-const installed = new WeakMap<object, () => Installed | undefined>();
+const installedByPermix = new WeakMap<object, () => InstalledPermissions | undefined>();
 
 // why: dehydrate loses callbacks and entitlements. Only the original check can vouch for its table.
-export const installedPermissions = (actor: PermixLike) => installed.get(actor)?.();
+export const installedPermissions = (permix: PermixLike) => installedByPermix.get(permix)?.();
 
 const isEntitlement = (entry: PermissionEntry): entry is EntitlementEntry =>
   (entry as EntitlementEntry).anchor !== undefined;
@@ -102,11 +102,12 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
   let entitlements = new Map<string, Entitlement[]>();
   let granted = new Map<string, EntitlementEntry[]>();
 
-  let updating: object | undefined;
+  let activeSetups = 0;
+  let setupFailed = false;
   const held = (resource: string, action: string) =>
     entitlements.get(`${resource}\0${action}`) ?? [];
 
-  const actor: Permix<Action> = {
+  const handle: Permix<Action> = {
     check: (resource, action, id, data) => {
       if (isSuperadmin) return true;
       // Only probe entities we actually set up: an unregistered key makes permix log a spurious
@@ -121,47 +122,53 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     setup: async (perms, options) => {
       const entries = castArray(perms);
       for (const entry of entries) validate(entry, options?.owner);
-      const update = {};
-      updating = update;
-      if (options?.replace) {
-        accumulated = {};
-        entitlements = new Map();
-        granted = new Map();
-      }
-      for (const entry of entries) {
-        if (isEntitlement(entry)) {
-          const { resource, anchor, where, actions, ref, grantsBelow } = entry;
-          const owner = options?.owner as PermixLike;
-          // Two rows alike but for their ref are two rows.
-          const same = `${permixId(owner)}\0${resource}\0${JSON.stringify(anchor)}\0${JSON.stringify(where)}\0${ref ?? ''}`;
-          const alike = granted.get(same) ?? [];
-          if (alike.some((held) => coversEntitlement(held, entry))) continue;
-          granted.set(same, [...alike, entry]);
-          const held: Entitlement = {
-            anchor,
-            where,
-            actions,
-            owner,
-            ...(ref === undefined ? {} : { ref }),
-            ...(grantsBelow === true ? { grantsBelow } : {}),
-          };
-          for (const [action, value] of Object.entries(actions)) {
-            if (value !== true) continue;
-            const key = `${resource}\0${action}`;
-            const list = entitlements.get(key);
-            if (list) list.push(held);
-            else entitlements.set(key, [held]);
-          }
-          continue;
+      activeSetups++;
+      try {
+        if (options?.replace) {
+          accumulated = {};
+          entitlements = new Map();
+          granted = new Map();
         }
-        const { resource, id, actions } = entry;
-        const key = id ? `${resource}:${id}` : resource;
-        // Merge, don't overwrite: successive setups for the same key are additive — e.g. a `read`
-        // grant then a `manage` grant on `organization:o1` must leave both actions in place.
-        accumulated[key] = { ...accumulated[key], ...actions };
+        for (const entry of entries) {
+          if (isEntitlement(entry)) {
+            const { resource, anchor, where, actions, ref, grantsBelow } = entry;
+            const owner = options?.owner as PermixLike;
+            // Two rows alike but for their ref are two rows.
+            const same = `${permixId(owner)}\0${resource}\0${JSON.stringify(anchor)}\0${JSON.stringify(where)}\0${ref ?? ''}`;
+            const alike = granted.get(same) ?? [];
+            if (alike.some((held) => coversEntitlement(held, entry))) continue;
+            granted.set(same, [...alike, entry]);
+            const held: Entitlement = {
+              anchor,
+              where,
+              actions,
+              owner,
+              ...(ref === undefined ? {} : { ref }),
+              ...(grantsBelow === true ? { grantsBelow } : {}),
+            };
+            for (const [action, value] of Object.entries(actions)) {
+              if (value !== true) continue;
+              const key = `${resource}\0${action}`;
+              const list = entitlements.get(key);
+              if (list) list.push(held);
+              else entitlements.set(key, [held]);
+            }
+            continue;
+          }
+          const { resource, id, actions } = entry;
+          const key = id ? `${resource}:${id}` : resource;
+          // Merge, don't overwrite: successive setups for the same key are additive — e.g. a `read`
+          // grant then a `manage` grant on `organization:o1` must leave both actions in place.
+          accumulated[key] = { ...accumulated[key], ...actions };
+        }
+        await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
+        setupFailed = false;
+      } catch (error) {
+        setupFailed = true;
+        throw error;
+      } finally {
+        activeSetups--;
       }
-      await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
-      if (updating === update) updating = undefined;
     },
     entitlements: (resource, action) => [...held(resource, action)],
     setSuperadmin: (value) => {
@@ -170,16 +177,17 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     isSuperadmin: () => isSuperadmin,
     getJSON: () => permix.dehydrate() as Record<string, Record<string, boolean>>,
   };
-  const { check, isSuperadmin: bypass, entitlements: readHeld } = actor;
-  installed.set(actor, () => {
+  const { check, isSuperadmin: bypass, entitlements: readHeld } = handle;
+  installedByPermix.set(handle, () => {
     if (
-      updating ||
-      Object.getOwnPropertyDescriptor(actor, 'check')?.value !== check ||
-      Object.getOwnPropertyDescriptor(actor, 'isSuperadmin')?.value !== bypass ||
-      Object.getOwnPropertyDescriptor(actor, 'entitlements')?.value !== readHeld
+      activeSetups > 0 ||
+      setupFailed ||
+      Object.getOwnPropertyDescriptor(handle, 'check')?.value !== check ||
+      Object.getOwnPropertyDescriptor(handle, 'isSuperadmin')?.value !== bypass ||
+      Object.getOwnPropertyDescriptor(handle, 'entitlements')?.value !== readHeld
     )
       return undefined;
     return { grants: accumulated, held, superadmin: isSuperadmin };
   });
-  return actor;
+  return handle;
 };

@@ -17,11 +17,11 @@ export const entitlementsForAction = (
   schemaMap: ResolvedSchemaMap,
   resource: string,
   action: string,
-  held: (resource: string, action: string) => readonly Entitlement[],
+  held: (implying: string) => readonly Entitlement[],
 ): Entitlement[] => {
   const entries: Entitlement[] = [];
   for (const implying of reachableFrom(schemaMap, resource, action)) {
-    for (const entry of held(resource, implying)) entries.push(entry);
+    for (const entry of held(implying)) entries.push(entry);
   }
   return entries;
 };
@@ -47,7 +47,7 @@ export const entitled = <R extends string, T>(
     walk.schemaMap,
     resource,
     action,
-    (resource, implying) => permix.entitlements?.(resource, implying) ?? [],
+    (implying) => permix.entitlements?.(resource, implying) ?? [],
   );
   if (!held.length) return walk.algebra.none;
   return walk.algebra.any(

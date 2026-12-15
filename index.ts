@@ -1,5 +1,5 @@
+export * from './src/core/admittedRecords';
 export * from './src/core/check';
-export * from './src/core/condition';
 export * from './src/core/delegatedWhere';
 export type { PermissionsEngineGlobals } from './src/core/engineGlobals';
 export * from './src/core/entitlementProblem';

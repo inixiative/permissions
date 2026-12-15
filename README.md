@@ -34,7 +34,7 @@ config file shipped on deploy. `validateActionRule` checks a stored rule before 
 | A tenant writes a rule on one record | Yes, can only widen | Parameters per tuple; logic is global | Template-linked policies | Facts per record; logic is global | No | Not built in |
 | Delegation re-checked against its grantor at every use | Yes | No | No | No | No | Not built in |
 | Grant-time check from the same rules | Yes | No | No | No | n/a | No |
-| Lists "what can I read" as a query | [JSON Rules condition for supported policies](#which-rows-can-this-actor-read) | Id lists | Experimental | Yes | Yes | Partial evaluation |
+| Lists "what can I read" as a query | [json-rules condition for supported policies](#which-records-are-admitted-for-this-holder) | Id lists | Experimental | Yes | Yes | Partial evaluation |
 | Runs in your process | Yes | No | Cedar yes, AVP hosted | No | Service or sidecar | Sidecar or library |
 | Size | A small library you can read | Service | Library and service | Service | Service or sidecar | Sidecar or library |
 
@@ -44,7 +44,7 @@ The full comparison, with sources for every cell and where the others are ahead:
 
 The code is split the same way you can use it:
 
-- **`src/core`**: the algebra, `check`, `paths`, `toCondition`, the permix, entitlements, the grant check and validation. This is the library. It never imports a helper, and a test keeps it that way.
+- **`src/core`**: the algebra, `check`, `paths`, `admittedRecords`, the permix, entitlements, the grant check and validation. This is the library. It never imports a helper, and a test keeps it that way.
 - **`src/helpers`**: optional building blocks on top of the core. **Delegation** (`delegate`, `capAtRole`, `installPermissions`, `permixOf`, `wellFormedEntitlements`) resolves a token's or integration's permissions from its owner's. **Hydration** (`makeHydrator`) loads a record with the relations a check walks.
 
 Want your own delegation model or your own loading? Skip the helpers and call `check` with a permix you set up and a record you loaded.
@@ -187,8 +187,8 @@ Each entry is a rule set shaped like `permissionRules` (`action → ActionRule`)
 asked for every record the walk reaches. `check` ORs each rule with the schema rule and the record's
 own rule, so it only widens, and it cannot add an action the schema lacks. Each rule is validated
 before it is merged, exactly as a row rule is. `makeRebacPaths` and `makeCanGrantEntitlement`
-take the same option. Pass it to `makeRebacCondition` too. A rule that needs a record makes
-reflection return `requiresCheck` for ordinary actors. Validate each rule with `validateActionRule` before the app saves it, giving
+take the same option. Pass it to `makeRebacAdmittedRecords` too. A rule that needs a record makes
+reflection return `requiresCheck` for non-superadmin holders. Validate each rule with `validateActionRule` before the app saves it, giving
 the other rule sets that reach the record so a cycle through them is caught:
 
 ```ts
@@ -416,11 +416,11 @@ reported.
   `PathLimitError`; stacked diamonds double the count at each layer. A walk that finds few
   admissions costs what a denying `check` costs today.
 
-### Matching rows with `makeRebacCondition`
+### Matching records with `makeRebacAdmittedRecords`
 
-For a named action, `toCondition(permix, { resource }, action)` describes the rows the actor
-can access. See [which rows can this actor read?](#which-rows-can-this-actor-read) for the
-three calls side by side and how to handle a policy that needs a record.
+For a named action, `admittedRecords(permix, { resource }, action)` reflects which records the
+holder is admitted to act on. See [which records are admitted for this holder?](#which-records-are-admitted-for-this-holder)
+for the three calls side by side and how to handle a policy that needs each record.
 
 ## Supplied maps: data the call gives (who is acting, for one)
 
@@ -1228,40 +1228,41 @@ and declare in the map any computed value a rule reads.
   `permissions.idField` (see [The check engine](#the-check-engine)), so
   `engineGlobals.set('permissions.idField', 'uuid')` typechecks without redeclaring it.
 
-## Which rows can this actor read?
+## Which records are admitted for this holder?
 
-Build all three functions with the same schema and options. `check` decides whether the
-actor can read one document. `paths` explains how the actor gained access. `toCondition`
-describes which documents the actor can read, so its subject has only a resource.
+Build all three functions with the same schema map and options. `check` decides whether the
+holder can act on one document. `paths` explains how the holder gained admission.
+`admittedRecords` reflects which documents the holder is admitted to act on, so its subject
+has only a resource.
 
 ```ts
 import {
+  makeRebacAdmittedRecords,
   makeRebacCheck,
   makeRebacPaths,
-  makeRebacCondition,
 } from '@inixiative/permissions';
 
 const check = makeRebacCheck(schemaMap, options);
 const paths = makeRebacPaths(schemaMap, options);
-const toCondition = makeRebacCondition(schemaMap, options);
+const admittedRecords = makeRebacAdmittedRecords(schemaMap, options);
 
 const resource = 'db:Document';
 const action = 'read';
 
 const allowed = check(permix, { resource, record }, action);
 const admissions = paths(permix, { resource, record }, action);
-const result = toCondition(permix, { resource }, action);
+const result = admittedRecords(permix, { resource }, action);
 ```
 
-`makeRebacCondition` returns a `RebacCondition` function. It takes a named action and
-rejects subjects containing `record` or `bridgeData`. Its result is a `RowReflection`.
-For an exact result, evaluate the condition with JSON Rules. When the policy needs
-each record, use the ordinary check.
+`makeRebacAdmittedRecords` returns a `RebacAdmittedRecords` function. It takes a named
+action and rejects subjects containing `record` or `bridgeData`. Its result is an
+`AdmittedRecordsReflection`. For an exact result, evaluate the condition with json-rules.
+When the policy needs each record, use the ordinary check.
 
-Reflection indexes each actor's grants once per call. It flattens nested groups of the
-same kind and drops duplicate tests. Separate list checks stay separate because two
-different members can satisfy them. Every branch must still be safe to reflect, even
-when another branch is always true.
+Reflection indexes each holder's grants once per call. It delegates condition folding and
+deduplication to json-rules' `andCondition` and `orCondition`. Separate list checks stay
+separate because two different members can satisfy them. Every branch must still be safe
+to reflect, even when another branch is always true.
 
 ```ts
 import { check as checkRule } from '@inixiative/json-rules';
@@ -1272,14 +1273,14 @@ const readable = documents.filter(record => {
 });
 ```
 
-**Use complete, fully hydrated rows from the declared map.** Include every list item and
-the relations declared under it. Use `check` for partial or enriched rows, including
-rows carrying undeclared `permissionRules`. The map cannot detect those extra properties.
-Only a literal `true` from JSON Rules means allow.
+**Use complete, fully hydrated records from the declared schema map.** Include every list
+item and the relations declared under it. Use `check` for partial or enriched records,
+including records carrying undeclared `permissionRules`. The schema map cannot detect those
+extra properties. Only a literal `true` from json-rules means allow.
 
-The condition describes one snapshot. Build it again when grants, grantors, the map
+The condition describes one snapshot. Build it again when grants, grantors, the schema map
 or the acting permissions change. For a document entitlement anchored at a space,
-a row has to meet all three requirements.
+a record has to meet all three requirements.
 
 1. Its space has the anchor ID.
 2. The entitlement's `where` holds on the document.
@@ -1299,16 +1300,16 @@ list per path. Comparisons cover required string columns with literal `equals` o
 The same limits apply to entitlement conditions and the grantors' policies.
 
 A `requiresCheck` result has a `path` and a `reason`, with no partial condition.
-Examples include stored rules, `additionalRules`, callbacks, custom actors, supplied
-data, bridge hops, polymorphic hops, recursion and expansion beyond the work limit.
-One unsupported branch is enough, even inside an OR. The usual schema validation
-errors still throw. Superadmins retain their normal access.
+Examples include stored rules, `additionalRules`, callbacks, custom `PermixLike`
+implementations, supplied data, bridge hops, polymorphic hops, recursion and expansion
+beyond the work limit. One unsupported branch is enough, even inside an OR. The usual
+schema map validation errors still throw. Superadmins retain their normal access.
 
-The exactness guarantee concerns the in-memory JSON Rules check. Verify that the
-target query adapter and database return the same rows before using a compiled
+The exactness guarantee concerns the in-memory json-rules check. Verify that the
+target query adapter and database return the same records before using a compiled
 filter for authorization. For overfetch or `requiresCheck`, check the complete
-candidate set before counting or paginating. The reverse question of which actors
-can read one row remains open.
+candidate set before counting or paginating. The reverse question — which holders are
+admitted on one record (`makeRebacAdmittedHolders`) — remains open (#10).
 
 ## Performance
 
