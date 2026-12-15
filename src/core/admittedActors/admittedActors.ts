@@ -9,7 +9,7 @@ import { reachableFrom } from '../reachableFrom';
 import { recordId } from '../recordId';
 import { isSuppliedPath, reflectCondition } from '../reflectCondition';
 import type { SchemaMap } from '../schemaMap';
-import { recordWithSuppliedData } from '../supplied';
+import { isSuppliedPathGiven, recordWithSuppliedData } from '../supplied';
 import type {
   ActionRule,
   Anchor,
@@ -20,8 +20,8 @@ import type {
   Subject,
 } from '../types';
 import { makeWalker } from '../walker';
+import { reflectSuppliedList } from './reflectSuppliedList';
 import { type ActorRequirement, requirementAlgebra } from './requirementAlgebra';
-import { isSuppliedPathGiven, reflectSuppliedList } from './suppliedList';
 
 export type { ActorGrant, ActorRequirement } from './requirementAlgebra';
 

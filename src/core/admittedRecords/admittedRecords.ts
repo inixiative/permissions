@@ -2,15 +2,12 @@ import type { Condition } from '@inixiative/json-rules';
 import { assertAdditionalRulesSource, snapshotRowRuleShapes } from '../additionalRules';
 import { withExactStrings } from '../exactStrings';
 import { idField } from '../recordId';
+import type { InvalidStoredRule } from '../reflectionErrors';
 import type { SchemaMap } from '../schemaMap';
 import { bridgesBetweenSuppliedMaps, dictionaryOnceOver } from '../supplied';
 import type { ActionRule, AdditionalRules, CheckOptions, PermixLike, Row } from '../types';
 import { makeCheckedMap } from '../walker';
-import type { InvalidStoredRule } from './errors';
 import { reflectRule } from './reflectRecords';
-
-export { ReflectionRefusal, type ReflectionRefusalCode } from '../reflectionErrors';
-export type { InvalidStoredRule } from './errors';
 
 export type AdmittedRecordsOptions<R extends string = string> = CheckOptions<R> & {
   /**
