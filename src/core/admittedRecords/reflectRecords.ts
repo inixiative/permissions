@@ -1,3 +1,4 @@
+import { own } from '@inixiative/field-map';
 import {
   ArrayOperator,
   andCondition,
@@ -7,43 +8,118 @@ import {
   prefixConditionFields,
 } from '@inixiative/json-rules';
 import { entitlementsForAction } from '../entitled';
-import { permixId } from '../identity';
-import { lensesAtListItem } from '../lens';
-import { installedPermissions } from '../permix';
+import { type LensesAtRow, lensesAtListItem, lensesAtRow } from '../lens';
+import { type ActionState, installedPermissions } from '../permix';
 import { idField } from '../recordId';
+import { relationOf } from '../relations';
 import { fieldOfResource } from '../resourceNames';
+import { walkRelationPath } from '../ruleReads';
 import type { ResolvedSchemaMap } from '../schemaMap';
 import type { ActionRule, AdditionalRules, Entitlement, PermixLike } from '../types';
-import {
-  type AdmittedRecordsReflection,
-  consumeBudget,
-  exactStringOptions,
-  isSingleSegmentName,
-  type ReflectionContext,
-  type ReflectionPosition,
-  RequiresCheck,
-  refuse,
-  textCost,
-} from './context';
-import { reflectCondition, requireStringId } from './reflectCondition';
-import { reflectDirectGrants } from './reflectGrants';
-import { followToOneRelationPath } from './reflectRelations';
+import { ReflectionRefusal } from './errors';
+import { exactStringOptions, reflectCondition, requireStringId } from './reflectCondition';
+
+type ReflectionPosition = {
+  at: Pick<LensesAtRow, 'resource' | 'under'>;
+  permix: PermixLike;
+  path: string;
+  depth: number;
+};
+
+type ReflectionState = {
+  schemaMap: ResolvedSchemaMap;
+  idFieldName: string;
+  additionalRules: AdditionalRules | undefined;
+  remainingBudget: number;
+};
+
+const consumeBudget = (state: ReflectionState, path: string, depth: number, cost = 1) => {
+  state.remainingBudget -= cost;
+  if (depth > 64 || state.remainingBudget < 0)
+    throw new ReflectionRefusal(path, 'reflection limit exceeded');
+};
+
+const followToOneRelationPath = (
+  state: ReflectionState,
+  position: ReflectionPosition,
+  relationPath: string,
+): ReflectionPosition => {
+  let current = position;
+  for (const name of relationPath.split('.')) {
+    const { at, path, depth } = current;
+    consumeBudget(state, path, depth);
+    const relation = relationOf(state.schemaMap, at.resource, name);
+    if (!relation || relation.kinds)
+      throw new ReflectionRefusal(path, `unsupported relation ${name}`);
+    let landed: ReflectionPosition['at'] = { resource: relation.resource };
+    // why: at root, relationOf already enforces followed to-one hops without expanding unrelated deep trees.
+    if (at.under) {
+      const next = walkRelationPath(
+        state.schemaMap,
+        lensesAtRow(state.schemaMap, at.resource, at.under),
+        name,
+        path,
+      );
+      if ('issues' in next) throw new ReflectionRefusal(path, `relation ${name} outside the lens`);
+      landed = next.landed;
+    }
+    current = { ...current, at: landed, path: `${path}.${name}`, depth: depth + 1 };
+    requireStringId(state.schemaMap, current.at.resource, state.idFieldName, current.path);
+  }
+  return current;
+};
+
+const reflectDirectGrants = (
+  state: ReflectionState,
+  position: ReflectionPosition,
+  action: string,
+  table: Record<string, ActionState>,
+): Condition => {
+  const {
+    permix,
+    at: { resource },
+    path,
+    depth,
+  } = position;
+  const prefix = `${resource}:`;
+  const ids: string[] = [];
+  for (const key of Object.keys(table)) {
+    if (key !== resource && !key.startsWith(prefix)) continue;
+    consumeBudget(state, path, depth);
+    const actions = table[key];
+    for (const actionKey of Object.keys(actions)) {
+      if (typeof actions[actionKey] !== 'boolean')
+        throw new ReflectionRefusal(path, 'dynamic grant');
+    }
+    if (key === prefix) throw new ReflectionRefusal(path, 'empty grant key');
+    if (key.startsWith(prefix)) ids.push(key.slice(prefix.length));
+  }
+  if (permix.check(resource, action)) return true;
+  const admitted = ids.filter((id) => permix.check(resource, action, id));
+  return (
+    admitted.length > 0 && {
+      field: state.idFieldName,
+      operator: Operator.in,
+      value: admitted,
+      ...exactStringOptions,
+    }
+  );
+};
 
 const reflectEntitlement = (
-  context: ReflectionContext,
+  state: ReflectionState,
   position: ReflectionPosition,
   action: string,
   { anchor, where, owner }: Entitlement,
 ): Condition => {
-  const { path } = position;
+  const { path, depth } = position;
   if (anchor.path !== undefined && (typeof anchor.path !== 'string' || !anchor.path))
-    return refuse(path, 'invalid entitlement anchor path');
+    throw new ReflectionRefusal(path, 'invalid entitlement anchor path');
   const end =
-    anchor.path === undefined ? position : followToOneRelationPath(context, position, anchor.path);
+    anchor.path === undefined ? position : followToOneRelationPath(state, position, anchor.path);
   if (end.at.resource !== anchor.resource || !anchor.id || typeof anchor.id !== 'string')
-    return refuse(path, 'unsupported entitlement anchor');
-  consumeBudget(context, position, textCost(anchor.id));
-  const field = anchor.path ? `${anchor.path}.${context.idFieldName}` : context.idFieldName;
+    throw new ReflectionRefusal(path, 'unsupported entitlement anchor');
+  const field = anchor.path ? `${anchor.path}.${state.idFieldName}` : state.idFieldName;
   const anchorCondition = {
     field,
     operator: Operator.equals,
@@ -52,99 +128,109 @@ const reflectEntitlement = (
   };
   return andCondition([
     anchorCondition,
-    where === undefined ? true : reflectCondition(context, position, where),
+    where === undefined
+      ? true
+      : reflectCondition(
+          state.schemaMap,
+          position.at.resource,
+          path,
+          (cost) => consumeBudget(state, path, depth, cost),
+          where,
+        ),
     reflectNamedAction(
-      context,
-      { ...position, permix: owner, path: `${path}.owner`, depth: position.depth + 1 },
+      state,
+      { ...position, permix: owner, path: `${path}.owner`, depth: depth + 1 },
       action,
     ),
   ]);
 };
 
 const reflectActionRule = (
-  context: ReflectionContext,
+  state: ReflectionState,
   position: ReflectionPosition,
   rule: ActionRule,
 ): Condition => {
-  consumeBudget(context, position);
+  const { at, path, depth } = position;
+  consumeBudget(state, path, depth);
   if (rule == null || rule === false) return false;
   if (rule === true) return true;
-  const { at, path, depth } = position;
   const next = { ...position, depth: depth + 1 };
   if (typeof rule === 'string')
-    return reflectNamedAction(context, { ...next, path: `${path}.${rule}` }, rule);
+    return reflectNamedAction(state, { ...next, path: `${path}.${rule}` }, rule);
   if ('arrayOperator' in rule) {
-    const item = lensesAtListItem(context.schemaMap, at.resource, rule.rel);
-    if (at.under || !isSingleSegmentName(rule.rel) || !item)
-      return refuse(path, 'unsupported list');
+    const item = lensesAtListItem(state.schemaMap, at.resource, rule.rel);
+    if (at.under || rule.rel.includes('.') || !item)
+      throw new ReflectionRefusal(path, 'unsupported list');
     const child = reflectActionRule(
-      context,
+      state,
       { ...next, at: item, path: `${path}.${rule.rel}` },
       rule.condition,
     );
     return { field: rule.rel, arrayOperator: ArrayOperator.any, condition: child };
   }
   if ('rel' in rule) {
-    const target = followToOneRelationPath(context, position, rule.rel);
+    const target = followToOneRelationPath(state, position, rule.rel);
     const child = reflectNamedAction(
-      context,
+      state,
       { ...target, path: `${target.path}.${rule.action}` },
       rule.action,
     );
     return andCondition([
-      { field: `${rule.rel}.${context.idFieldName}`, operator: Operator.exists },
+      { field: `${rule.rel}.${state.idFieldName}`, operator: Operator.exists },
       prefixConditionFields(child, rule.rel),
     ]);
   }
-  if ('rule' in rule) return reflectCondition(context, next, rule.rule);
+  if ('rule' in rule)
+    return reflectCondition(
+      state.schemaMap,
+      at.resource,
+      path,
+      (cost) => consumeBudget(state, path, depth + 1, cost),
+      rule.rule,
+    );
   if ('any' in rule) {
-    consumeBudget(context, position, rule.any.length);
-    return orCondition(rule.any.map((child) => reflectActionRule(context, next, child)));
+    consumeBudget(state, path, depth, rule.any.length);
+    return orCondition(rule.any.map((child) => reflectActionRule(state, next, child)));
   }
   if ('all' in rule) {
-    consumeBudget(context, position, rule.all.length);
-    return andCondition(rule.all.map((child) => reflectActionRule(context, next, child)));
+    consumeBudget(state, path, depth, rule.all.length);
+    return andCondition(rule.all.map((child) => reflectActionRule(state, next, child)));
   }
   rule satisfies never;
   return false;
 };
 
 const reflectNamedAction = (
-  context: ReflectionContext,
+  state: ReflectionState,
   position: ReflectionPosition,
   action: string,
 ): Condition => {
-  const { permix, at, path } = position;
+  const { permix, at, path, depth } = position;
   const { resource } = at;
-  consumeBudget(context, position, textCost(path));
+  consumeBudget(state, path, depth);
   const table = installedPermissions(permix);
-  if (!table) return refuse(path, 'unknown or unsettled permission table');
+  if (!table) throw new ReflectionRefusal(path, 'unknown or unsettled permission table');
   if (table.superadmin) return true;
-  if (context.additionalRules || fieldOfResource(context.schemaMap, resource, 'permissionRules'))
-    return refuse(path, 'rules depend on the record');
-  requireStringId(context, position);
-  if (action === 'all' || action === 'any' || action in Object.prototype || action.includes('\0'))
-    return refuse(path, 'reserved action');
-  const key = `${permixId(permix)}\0${resource}\0${action}`;
-  if (context.activeActionKeys.has(key)) return refuse(path, 'recursive action');
-  context.activeActionKeys.add(key);
-  const schemaRule = context.schemaMap.permissions[resource]?.actions[action] ?? null;
-  const entries = entitlementsForAction(context.schemaMap, resource, action, (implying) => {
+  if (state.additionalRules || fieldOfResource(state.schemaMap, resource, 'permissionRules'))
+    throw new ReflectionRefusal(path, 'rules depend on the record');
+  requireStringId(state.schemaMap, resource, state.idFieldName, path);
+  if (action === 'all' || action === 'any' || action in Object.prototype)
+    throw new ReflectionRefusal(path, 'reserved action');
+  const schemaRule = own(own(state.schemaMap.permissions, resource)?.actions, action) ?? null;
+  const entries = entitlementsForAction(state.schemaMap, resource, action, (implying) => {
     const held = table.held(resource, implying);
-    consumeBudget(context, position, 1 + held.length);
+    consumeBudget(state, path, depth, 1 + held.length);
     return held;
   });
-  const condition = orCondition([
-    reflectDirectGrants(context, position, action, table.grants),
-    reflectActionRule(context, position, schemaRule),
-    ...entries.map((entry) => reflectEntitlement(context, position, action, entry)),
+  return orCondition([
+    reflectDirectGrants(state, position, action, table.grants),
+    reflectActionRule(state, position, schemaRule),
+    ...entries.map((entry) => reflectEntitlement(state, position, action, entry)),
   ]);
-  context.activeActionKeys.delete(key);
-  return condition;
 };
 
 /** Reflect which records of a resource a named action admits without inventing a record.
- * Unsupported arms invalidate the whole answer.
+ * Throws ReflectionRefusal if any reachable arm cannot be reflected.
  */
 export const reflectAdmittedRecords = (
   schemaMap: ResolvedSchemaMap,
@@ -152,26 +238,14 @@ export const reflectAdmittedRecords = (
   resource: string,
   action: string,
   additionalRules: AdditionalRules | undefined,
-): AdmittedRecordsReflection => {
-  const context: ReflectionContext = {
-    schemaMap,
-    idFieldName: idField(),
-    additionalRules,
-    activeActionKeys: new Set(),
-    grantIdsByTable: new Map(),
-    remainingBudget: 16_384,
-  };
-  try {
-    return {
-      kind: 'exact',
-      condition: reflectNamedAction(
-        context,
-        { at: { resource }, permix, path: `${resource}.${action}`, depth: 0 },
-        action,
-      ),
-    };
-  } catch (error) {
-    if (!(error instanceof RequiresCheck)) throw error;
-    return { kind: 'requiresCheck', path: error.path, reason: error.message };
-  }
-};
+): Condition =>
+  reflectNamedAction(
+    {
+      schemaMap,
+      idFieldName: idField(),
+      additionalRules,
+      remainingBudget: 16_384,
+    },
+    { at: { resource }, permix, path: `${resource}.${action}`, depth: 0 },
+    action,
+  );

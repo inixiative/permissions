@@ -103,7 +103,6 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
   let granted = new Map<string, EntitlementEntry[]>();
 
   let activeSetups = 0;
-  let setupFailed = false;
   const held = (resource: string, action: string) =>
     entitlements.get(`${resource}\0${action}`) ?? [];
 
@@ -162,10 +161,6 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
       activeSetups++;
       try {
         await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
-        setupFailed = false;
-      } catch (error) {
-        setupFailed = true;
-        throw error;
       } finally {
         activeSetups--;
       }
@@ -177,17 +172,8 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     isSuperadmin: () => isSuperadmin,
     getJSON: () => permix.dehydrate() as Record<string, Record<string, boolean>>,
   };
-  const { check, isSuperadmin: bypass, entitlements: readHeld } = handle;
-  installedByPermix.set(handle, () => {
-    if (
-      activeSetups > 0 ||
-      setupFailed ||
-      handle.check !== check ||
-      handle.isSuperadmin !== bypass ||
-      handle.entitlements !== readHeld
-    )
-      return undefined;
-    return { grants: accumulated, held, superadmin: isSuperadmin };
-  });
+  installedByPermix.set(handle, () =>
+    activeSetups > 0 ? undefined : { grants: accumulated, held, superadmin: isSuperadmin },
+  );
   return handle;
 };

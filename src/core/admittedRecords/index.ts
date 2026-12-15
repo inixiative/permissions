@@ -1,19 +1,20 @@
+import type { Condition } from '@inixiative/json-rules';
 import type { SchemaMap } from '../schemaMap';
 import type { CheckOptions, PermixLike, Subject } from '../types';
 import { makeCheckedMap } from '../walker';
-import type { AdmittedRecordsReflection } from './context';
 import { reflectAdmittedRecords } from './reflectRecords';
 
-export type { AdmittedRecordsReflection } from './context';
+export { ReflectionRefusal } from './errors';
 
 export type RebacAdmittedRecords<R extends string = string> = (
   permix: PermixLike,
   subject: Pick<Subject<R>, 'resource'> & { record?: never; bridgeData?: never },
   action: string,
-) => AdmittedRecordsReflection;
+) => Condition;
 
 /** Build a function that reflects the records of a resource a holder is admitted to act on.
- * Pass the same schema map and options as makeRebacCheck. The record stays unbound.
+ * Pass the same schema map and options as makeRebacCheck. Throws ReflectionRefusal when a policy
+ * cannot be expressed as an exact condition without checking records.
  */
 export const makeRebacAdmittedRecords = <R extends string = string>(
   schemaMap: SchemaMap<R>,

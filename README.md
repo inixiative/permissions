@@ -1251,26 +1251,33 @@ const action = 'read';
 
 const allowed = check(permix, { resource, record }, action);
 const admissions = paths(permix, { resource, record }, action);
-const result = admittedRecords(permix, { resource }, action);
+const condition = admittedRecords(permix, { resource }, action);
 ```
 
 `makeRebacAdmittedRecords` returns a `RebacAdmittedRecords` function. It takes a named
-action and rejects subjects containing `record` or `bridgeData`. Its result is an
-`AdmittedRecordsReflection`. For an exact result, evaluate the condition with json-rules.
-When the policy needs each record, use the ordinary check.
+action and rejects subjects containing `record` or `bridgeData`. It returns a json-rules
+`Condition`, or throws `ReflectionRefusal` (with `path` and `reason`) when the policy
+needs each record checked.
 
-Reflection indexes each holder's grants once per call. It delegates condition folding and
-deduplication to json-rules' `andCondition` and `orCondition`. Separate list checks stay
-separate because two different members can satisfy them. Every branch must still be safe
-to reflect, even when another branch is always true.
+Reflection delegates condition folding and deduplication to json-rules' `andCondition` and
+`orCondition`. Separate list checks stay separate because two different members can satisfy
+them. Every branch must still be safe to reflect, even when another branch is always true.
 
 ```ts
 import { check as checkRule } from '@inixiative/json-rules';
+import { ReflectionRefusal } from '@inixiative/permissions';
 
-const readable = documents.filter(record => {
-  if (result.kind === 'requiresCheck') return check(permix, { resource, record }, action);
-  return checkRule(result.condition, record) === true;
-});
+let condition;
+try {
+  condition = admittedRecords(permix, { resource }, action);
+} catch (error) {
+  if (!(error instanceof ReflectionRefusal)) throw error;
+}
+const readable = documents.filter(record =>
+  condition !== undefined
+    ? checkRule(condition, record) === true
+    : check(permix, { resource, record }, action),
+);
 ```
 
 **Use complete, fully hydrated records from the declared schema map.** Include every list
@@ -1291,25 +1298,26 @@ A declared list rule becomes one `arrayOperator: 'any'` condition. One item has 
 satisfy the entire condition. Two separate list rules can match different items.
 Even an unconditional item grant needs at least one item.
 
-### When a record still needs a check
+### When reflection refuses
 
 Reflection supports tables from `createPermissions` with boolean grants, required
 string keys, action delegation, positive groups, local to-one walks and one declared
-list per path. Comparisons cover required string columns with literal `equals` or
-`in`, and required booleans with literal `equals`. String comparisons stay exact.
+list per path. Comparisons cover required string and enum columns with literal `equals`
+or `in`, and required booleans with literal `equals`. String comparisons stay exact.
 The same limits apply to entitlement conditions and the grantors' policies.
 
-A `requiresCheck` result has a `path` and a `reason`, with no partial condition.
-Examples include stored rules, `additionalRules`, callbacks, custom `PermixLike`
-implementations, supplied data, bridge hops, polymorphic hops, recursion and expansion
-beyond the work limit. One unsupported branch is enough, even inside an OR. The usual
-schema map validation errors still throw. Superadmins retain their normal access.
+When a policy cannot be reflected without checking records, `admittedRecords` throws
+`ReflectionRefusal` carrying `path` and `reason`. Examples include stored rules,
+`additionalRules`, callbacks, custom `PermixLike` implementations, supplied data, bridge
+hops, polymorphic hops, recursion and expansion beyond the work limit. One unsupported
+branch is enough, even inside an OR. The usual schema map validation errors still throw.
+Superadmins retain their normal access.
 
 The exactness guarantee concerns the in-memory json-rules check. Verify that the
 target query adapter and database return the same records before using a compiled
-filter for authorization. For overfetch or `requiresCheck`, check the complete
-candidate set before counting or paginating. The reverse question — which holders are
-admitted on one record (`makeRebacAdmittedHolders`) — remains open (#10).
+filter for authorization. When falling back to `check`, verify the complete candidate
+set before counting or paginating. The reverse question — which holders are admitted on
+one record (`makeRebacAdmittedHolders`) — remains open (#10).
 
 ## Performance
 

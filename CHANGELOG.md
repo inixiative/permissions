@@ -2,11 +2,11 @@
 
 - `makeRebacAdmittedRecords(schemaMap, options)` builds `admittedRecords(permix, { resource }, action)`.
   Use the same schema map and options as `makeRebacCheck` and `makeRebacPaths`.
-  The returned `AdmittedRecordsReflection` carries a json-rules condition for supported
-  policies or `requiresCheck` with the reason and path. It includes declared list checks
-  and anchored entitlements backed by the current permissions of each grantor, and uses
-  `@inixiative/json-rules` `andCondition`, `orCondition`, `conditionShape`, and `mapCondition`
-  rather than hand-walking condition trees.
+  Returns a json-rules `Condition` for supported policies (including required scalar and enum
+  columns, declared list checks, and anchored entitlements backed by each grantor's permissions),
+  or throws `ReflectionRefusal` (with `path` and `reason`) when a policy requires per-record
+  checks. Delegates condition folding and traversal to `@inixiative/json-rules` `andCondition`,
+  `orCondition`, `conditionShape`, and `mapCondition`.
 
 ## 0.30.0 — layer-by-layer `hydrateMany` and batched `loadMany`
 

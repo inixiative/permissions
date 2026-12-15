@@ -14,7 +14,7 @@ what.
 | Verb | Name | What it does |
 | --- | --- | --- |
 | check | `makeRebacCheck` | Build the check for a schema map (the field maps, the polymorphism registries, the bridges and the rules, in one object): may these permissions take this action on this record. |
-| reflect | `makeRebacAdmittedRecords` | Build `admittedRecords(permix, { resource }, action)` to reflect the records of a resource a holder is admitted to act on as a json-rules condition, or say why each record needs a check. |
+| reflect | `makeRebacAdmittedRecords` | Build `admittedRecords(permix, { resource }, action)` to reflect the records of a resource a holder is admitted to act on as a json-rules condition; throws `ReflectionRefusal` when a policy cannot be reflected without checking records. |
 | check | `makeRebacPaths` | Build the same walk returning every path that admits the action, for attribution; throws `PathLimitError` past its limit. |
 | check a grant | `makeCanGrantEntitlement` | Build the grant check: may this writer hand out this entitlement on one pseudo record. |
 | install | `createPermissions` | Create a permix: the installed form of one holder's grants and entitlements that a check reads. |
@@ -37,13 +37,13 @@ what.
 | compare | `coversEntitlement`, `withoutRedundantEntitlements` | Whether one entitlement covers another; a list without the entries another one covers. |
 | tell supplied maps apart | `suppliedMapNamesOf` | The names of a schema map's supplied maps: those a supplied bridge ends in, and those joined from one. For an editor that offers only maps of records as resources. |
 
-`PathLimitError` is thrown by `makeRebacPaths` when more paths admit an action than its limit.
+`PathLimitError` is thrown by `makeRebacPaths` when more paths admit an action than its limit. `ReflectionRefusal` is thrown by `makeRebacAdmittedRecords` when a policy cannot be reflected without checking records.
 
 ## Internal verbs and their owners
 
 | Verb | Owner | Rule (`test/verbs.test.ts`) |
 | --- | --- | --- |
-| read a model or a field of the schema map | `@inixiative/field-map` (`modelOf`, `fieldOf`; kind tests `hasColumn`, `isScalarField`) | No `.models[...]` or `.fields[...]` index read in `src`: every read is own-property, through field-map's readers. |
+| read a model or a field of the schema map | `@inixiative/field-map` (`modelOf`, `fieldOf`, `own`; kind tests `hasColumn`, `isScalarField`, `isEnumField`) | No `.models[...]` or `.fields[...]` index read in `src`: every read is own-property, through field-map's readers. |
 | name a model across maps | json-rules `endpointKey` / `parseEndpointKey` / `relationTargetOf` (`map:Model`); `src/core/resourceNames.ts` (`mapAndModelNamed`, `isSuppliedMap`, `fieldMapOfResource`, `modelOfResource`, `fieldOfResource`, `modelsNamedIn`, `whyNameIsNoModel`, `axisOf`) | No `${map}:${model}` built by hand in `src`; whether a resource name holds a map is decided in `resourceNames.ts` alone (`whyNameHasNoMap`; `validateActionRule` only tells a list arm that starts on a supplied row by its colon); no renaming table between a resource and its model. |
 | tell supplied maps from maps of records | `src/core/resolvedSchemaMap.ts` (`resolvedSchemaMap`, once per schema map; `recordMapNamesOf`, `suppliedMapNamesOf`) | — (every reader inside the library takes the `ResolvedSchemaMap`: record `fieldMaps`, `suppliedFieldMaps`, joined `bridges`, declared `suppliedBridges`) |
 | say which bridges a rule reads and which a `rel` crosses | `src/core/supplied.ts` (`bridgesBetweenSuppliedMaps`, `bridgesWalkedFromRecords`; the supplied models a rule at a resource is given, `suppliedModelsGivenAt`, `suppliedSetAt`); what is wrong with them, `src/core/schemaMapProblems.ts` (`problemsOfBridges`) | `.bridges` read nowhere else in `src`, but `resolvedSchemaMap.ts`, `schemaMapProblems.ts` and the walker freezing it with the rules. |
@@ -56,8 +56,8 @@ what.
 | freeze, then judge once | `src/core/freezeThenJudgeOnce.ts` | `Object.freeze` nowhere else: a schema, an inline rule and a `where` are frozen by the one function that memoises their judgement. |
 | remember an answer by two keys | `src/core/freezeThenJudgeOnce.ts` (`answerOnce`) | — (used by `freezeThenJudgeOnce`, `reachableFrom`, `followedToOneRelationOrWhyNot`, the lenses built once per map, the supplied sets, the walker's inline-rule keys and the per-check row caches) |
 | validate and freeze a schema map on first use | `src/core/walker.ts` (`makeCheckedMap`) | — (shared by `makeWalker` and `makeRebacAdmittedRecords`) |
-| vouch for an installed permission table | `src/core/permix.ts` (`installedPermissions`) | — (returns a permix's grants, entitlements, and superadmin flag only while settled and unpatched) |
-| reflect admitted records for a holder | `src/core/admittedRecords/` (`reflectAdmittedRecords`, `reflectCondition`, `reflectDirectGrants`, `followToOneRelationPath`, `plainData.ts`) | — (uses json-rules `andCondition`, `orCondition`, `conditionShape`, `mapCondition`, `prefixConditionFields`, field-map `isScalarField`, and `src/core/ruleReads.ts` `walkRelationPath`; never walks a json-rules `Condition` AST by hand) |
+| vouch for an installed permission table | `src/core/permix.ts` (`installedPermissions`) | — (returns a permix's grants, entitlements, and superadmin flag once setup has settled) |
+| reflect admitted records for a holder | `src/core/admittedRecords/` (`reflectAdmittedRecords`, `reflectCondition`, `ReflectionRefusal`) | — (uses json-rules `andCondition`, `orCondition`, `conditionShape`, `mapCondition`, `prefixConditionFields`, field-map `isScalarField`/`isEnumField`/`own`, and `src/core/ruleReads.ts` `walkRelationPath`; never walks a json-rules `Condition` AST by hand) |
 | walk a rule | `src/core/evaluate.ts` (`evaluate`), entered through `src/core/walker.ts` (`makeWalker`) | — (one engine walk for `check`, `paths` and both grant passes) |
 | hop to a related row | `src/core/evaluate.ts` (`{ rel }` and the list arm), `src/core/bridgeHop.ts` (a bridge) | — |
 | remember a node's answer for one check | `src/core/evaluate.ts` (`walkAction`; `isNodeOnPath` is the counted test for a node on the path, `entitled`'s owner test included; a remembered answer's footprint is read against `visited` uncounted; the per-check state is `WhatOneCheckRemembers`) | — (a node reached after a hop: kept when no test in its walk found a node on the path, reused while no answer in its footprint is on the path; nothing outlives the check) |
