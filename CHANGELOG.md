@@ -6,8 +6,8 @@ Breaking, with no compatibility path (no users). Requires `@inixiative/json-rule
   an action (or inline `ActionRule`) for one `permix` and resource into an exact `json-rules`
   `Condition` matching `makeRebacCheck` on every hydrated record — ready for `toPrisma` or
   `toWhereSql`.
-  - Handles direct grants (`String`, `Int`, safe `BigInt`, and enum primary keys; colon-safe ID
-    storage), superadmin, polymorphic `{ rel, action }` hops (no `kinds` filter, matching `evaluate`),
+  - Handles direct grants (`String` and enum `idField` columns; colon-safe ID storage — `recordId`
+    no longer stringifies non-string values), superadmin, polymorphic `{ rel, action }` hops (no `kinds` filter, matching `evaluate`),
     polymorphic entitlement `anchor.path` hops (with `kinds` filter, matching `anchorRowReachedFrom`),
     declared list arms (including dotted to-one prefixes without `$$.`, rewriting bare item value
     paths to `$.`, and enforcing `down` boundaries identically across `check` and `admittedRecords`),

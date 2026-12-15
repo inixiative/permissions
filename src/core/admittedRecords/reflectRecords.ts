@@ -1,4 +1,4 @@
-import { own } from '@inixiative/field-map';
+import { hasColumn, own } from '@inixiative/field-map';
 import {
   ArrayOperator,
   andCondition,
@@ -37,7 +37,30 @@ import type { ResolvedSchemaMap } from '../schemaMap';
 import { scopeToCurrentElement } from '../scopeToCurrentElement';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from '../supplied';
 import type { ActionRule, AdditionalRules, Entitlement, PermixLike, Row } from '../types';
-import { idMatchCondition } from './idMatchCondition';
+
+const stringIdCondition = (
+  schemaMap: ResolvedSchemaMap,
+  resource: string,
+  fieldName: string,
+  ids: readonly string[],
+): Condition => {
+  const field = fieldOfResource(schemaMap, resource, fieldName);
+  if (
+    !field ||
+    !hasColumn(field) ||
+    field.isList ||
+    (field.kind !== 'enum' && field.type !== 'String')
+  )
+    return false;
+  const unique = [...new Set(ids.filter((id) => id !== ''))];
+  if (unique.length === 0) return false;
+  return {
+    field: fieldName,
+    operator: unique.length === 1 ? Operator.equals : Operator.in,
+    value: unique.length === 1 ? unique[0] : unique,
+    caseInsensitive: false,
+  } as Condition;
+};
 
 type Position = {
   hopPath: string;
@@ -203,13 +226,9 @@ const reflectEntitlement = <R extends string>(
   }
 
   const path = locationOf(at, resource, `${action}.entitlement`);
-  const idCondition = idMatchCondition(
-    context.schemaMap,
-    anchor.resource,
-    context.idField,
-    [anchor.id],
-    path,
-  );
+  const idCondition = stringIdCondition(context.schemaMap, anchor.resource, context.idField, [
+    anchor.id,
+  ]);
   if (idCondition === false) return false;
   const anchorCondition = anchor.path
     ? prefixConditionFields(idCondition, anchor.path, { paths: true })
@@ -291,7 +310,7 @@ const reflectNamedAction = <R extends string>(
   context.activeAtHop.add(hopKey);
   try {
     const directCondition = grants.length
-      ? idMatchCondition(context.schemaMap, resource, context.idField, grants, path)
+      ? stringIdCondition(context.schemaMap, resource, context.idField, grants)
       : false;
     const actions = context.schemaMap.permissions[resource]?.actions;
     const schemaRule = actions ? (own(actions, action) ?? null) : null;
