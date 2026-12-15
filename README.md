@@ -73,6 +73,8 @@ The nouns are below. The verbs, one per operation with the name that says the ac
 | **supplied map** | a field map a supplied bridge ends in (an app's `actor` map: who is acting), or one joined by key from a supplied map (`sec`, joined from `actor:User`) |
 | **permix** | the installed form of a holder's permissions that `check` reads |
 | **pseudo record** | the would-be row a create or a grant is checked on; the rows built for it below the anchor, with keys and parents but no ids, are **stand-ins** |
+| **requirement** | the entitlement-free `ActorRequirement` tree returned by `makeRebacAdmittedActors` over non-superadmin `permix` grants and omitted supplied models |
+| **entitlement candidate** | one `{ resource, record, actions, anchors }` entry returned by `makeRebacAdmittedActors` describing the entitlement rows that could admit the asked action at a visited record |
 
 ## Permission algebra (`ActionRule`)
 
@@ -198,7 +200,7 @@ check(
 );
 ```
 
-`check`, `paths`, `canGrantEntitlement` (optional 4th argument), and `admittedRecords` all accept
+`check`, `paths`, `canGrantEntitlement` (optional 4th argument), `admittedRecords`, and `admittedActors` all accept
 the same declarative `AdditionalRules<R>` map, ORing each rule with the schema rule and the
 record's own rule (additive only) and validating every rule identically to stored row rules.
 Validate each rule with `validateActionRule` before the app saves it, giving the other rule sets
@@ -261,6 +263,58 @@ matches `makeRebacCheck(schemaMap)(permix, { ...subject, record }, actionOrRule)
   `rowRuleShapes` on a `permissionRules`-bearing resource, a callback grant, a cross-source joined
   bridge, a recursive relation cycle, or an opaque `PermixLike` — it throws `ReflectionRefusal` with
   a typed `code` and `path`.
+
+### Querying "who can read this record": `makeRebacAdmittedActors`
+
+Given one hydrated record, reflect the inverse question into an exact, entitlement-free
+`ActorRequirement` (over non-superadmin `permix` grants and omitted supplied models) plus a flat
+superset of `entitlementCandidates`:
+
+```ts
+const admittedActors = makeRebacAdmittedActors(schemaMap);
+const { requirement, entitlementCandidates } = admittedActors(
+  {
+    resource: 'db:Contact',
+    record,
+    // Partial supplied bridgeData: give what is known (clock, actor kind); omit what stays symbolic.
+    bridgeData: { 'actor:Clock': [{ now }], 'actor:Acting': [{ model: 'User' }] },
+  },
+  'read',
+);
+
+// 1. Static path: invert your app's permix builders over `requirement` (e.g. one Prisma query).
+const staticUsers = await usersMatchingRequirement(requirement);
+
+// 2. Entitlement path: fetch matching entitlement rows for (resource, action ∈ actions, anchor ∈ anchors),
+//    map them to their holders, and confirm each holder at the root with `makeRebacCheck`.
+const holders = await usersHoldingEntitlements(entitlementCandidates);
+const entitledUsers = holders.filter((user) =>
+  check(permixOf(user), subjectFor(user, record), 'read'),
+);
+```
+
+- **Reuse of the engine walk:** Runs `evaluate` with a requirement algebra and leaf hooks — relation
+  hops, joined bridges, declared lists (`down`), per-row `permissionRules`, `additionalRules`,
+  and loop guards behave identically to `makeRebacCheck`.
+- **Grant scope (`id: string | null`):** `{ grant: { resource, action, id: 'o1' } }` matches either
+  an id-keyed grant on `resource:o1` or a resource-wide grant on `resource`; `id: null` matches a
+  resource-wide grant ONLY.
+- **Partial supplied `bridgeData` & residual `{ rule }`:** Supplied models given in `bridgeData`
+  fold concretely (a root supplied model with `[]` throws like `makeRebacCheck`; a joined supplied
+  model with `[]` folds as absent). Omitted supplied models remain symbolic in `{ rule }`, whose
+  paths are keyed by supplied model name (e.g. `{ 'actor:Acting': { model: 'User' }, 'actor:Token': { integrationId } }`)
+  with exact-string defaults (`caseInsensitive: false`, `fuzzy: false`) already stamped on every
+  leaf so `check(rule, actorRow)` evaluates identically without extra options. For pure-grant
+  queries (such as notification recipients), pass `actor:Acting` (and `actor:Clock`) so actor-kind
+  leaves fold away.
+- **Root confirmation needs full `bridgeData`:** When confirming entitlement holders with
+  `makeRebacCheck`, pass each holder's own full `bridgeData` (`subjectFor(user, record)`).
+- **Superadmins excluded by design:** Add superadmins at the app layer when auditing who has access.
+- **Fail-closed refusals:** Throws `ReflectionRefusal` when a `{ rule }` cannot be reflected over
+  omitted supplied paths — only `equals` flips symmetrically (so date comparisons like `expiresAt`
+  against an omitted `actor:Clock`, or flipped `equals` where a `DateTime` column holds a raw ISO
+  string/number or a `Date` compares against a non-`DateTime` column without `coerceType`, refuse
+  loudly) — or when a hydrated data cycle yields infinitely many entitlement anchor paths.
 
 ## Crossing a list: some item passes
 
@@ -1297,18 +1351,6 @@ and declare in the map any computed value a rule reads.
 - `PermissionsEngineGlobals` types the engine setting this package registers,
   `permissions.idField` (see [The check engine](#the-check-engine)), so
   `engineGlobals.set('permissions.idField', 'uuid')` typechecks without redeclaring it.
-
-## Roadmap: 1.0, reverse reflection
-
-`makeRebacAdmittedRecords` already answers **"Which records can this actor read?"** as a
-`json-rules` `Condition` compiling to Prisma `where` and SQL (`toPrisma` / `toWhereSql`). The
-remaining 1.0 question is the reverse direction:
-
-- **Who can read this record?** Given one record, enumerate or query the actors/recipients who hold
-  an action on it, for notification recipients and audits.
-
-Single-record `check` stays for hydrated records, per-row `permissionRules`, callback grants, and
-cross-source joined bridges.
 
 ## Performance
 

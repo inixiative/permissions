@@ -64,7 +64,7 @@ export const makeCanGrantEntitlement = <R extends string = string>(
       record: pseudoRecord,
       ...(callAdditionalRules ? { additionalRules: callAdditionalRules } : {}),
     };
-    if (actions.every((action) => check(table, subject, action, above))) return true;
+    if (actions.every((action) => check(table, subject, action, { above }))) return true;
     const reached = actions.map((action) => ({
       action,
       implying: reachableFrom(schemaMap, resource, action),

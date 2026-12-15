@@ -1,6 +1,6 @@
 /**
- * How one walk combines what it finds. `check` stops at the first admission (a boolean); `paths`
- * keeps every admission. Both run the same walk.
+ * How one walk combines what it finds. `check` stops at the first admission (a boolean), `paths`
+ * keeps every admission, and `admittedActors` builds an `ActorRequirement`. All run the same walk.
  */
 export type Algebra<T> = {
   none: T;

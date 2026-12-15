@@ -1,25 +1,4 @@
-## 0.32.0 — dotted `ListCheck.rel` prefixes and lexical `$$.` outer-record scope
-
-- **To-one prefixes on `ListCheck.rel`:** a record list arm may now walk followed to-one relations
-  before a declared list (for example `{ rel: 'artifact.artifactEffectivePermissions',
-  arrayOperator: 'any', condition }`). `validateSchemaMap`, `lensesAtListItem`, `makeRebacCheck`,
-  `makeRebacPaths`, and `makeRebacAdmittedRecords` all walk the prefix against the outer record's
-  lens and require the terminal field to be a declared `/// @permissions(down: [...])` list.
-- **Lexical `$$.` outer-record references inside list arms:** a `{ rule }` lexically inside a record
-  `ListCheck`'s `condition` may compare item fields against the outer record using json-rules' `$$.`
-  scope prefix (depth 2, e.g. `path: '$$.version'` or `field: '$$.fileVersion.version'`), while bare
-  value `{ path }` refs continue to read the list item and its supplied rows.
-  - Strictly lexical: `$$.` never crosses a named action delegation or `{ rel, action }` hop,
-    leaving `walkAction` memoization and standalone action validation untouched.
-  - Validated against the outer record's unmodified lens (refusing undeclared fields, list re-entry
-    via `$$.`, supplied models via `$$.`, relations used as value refs, and depth > 2), with
-    scope-separated positivity (`exists` and `rowKey` in one scope cannot satisfy the other).
-  - `makeRebacAdmittedRecords` reflects dotted list prefixes without `$$.` into `toPrisma`-ready
-    conditions, and fails closed with `ReflectionRefusal('unsupported_condition')` on any rule
-    referencing `$$.` (since `toPrisma`/`toSql` cannot compile outer-scope references).
-  - Exports `type ListOuterScope` alongside `PositionUnderListItem`.
-
-## 0.31.0 — `makeRebacAdmittedRecords` and declarative `AdditionalRules`
+## 1.0.0 — forward & reverse reflection, declarative `AdditionalRules`, dotted `ListCheck.rel` and `$$.` outer scope
 
 Breaking, with no compatibility path (no users). Requires `@inixiative/json-rules` `^4.10.0`.
 
@@ -30,10 +9,12 @@ Breaking, with no compatibility path (no users). Requires `@inixiative/json-rule
   - Handles direct grants (`String`, `Int`, safe `BigInt`, and enum primary keys; colon-safe ID
     storage), superadmin, polymorphic `{ rel, action }` hops (no `kinds` filter, matching `evaluate`),
     polymorphic entitlement `anchor.path` hops (with `kinds` filter, matching `anchorRowReachedFrom`),
-    declared list arms (`arrayOperator: 'any'`, rewriting bare item value paths to `$.` / `$$.`, and
-    enforcing `down` boundaries identically across `check` and `admittedRecords`), supplied
-    `bridgeData` rows and supplied list arms, exact-string stamping (`caseInsensitive: false`,
-    `fuzzy: false`), same-row entitlement owner loop cutoffs, and declarative `additionalRules`.
+    declared list arms (including dotted to-one prefixes without `$$.`, rewriting bare item value
+    paths to `$.`, and enforcing `down` boundaries identically across `check` and `admittedRecords`),
+    supplied `bridgeData` rows and supplied list arms, exact-string stamping (`caseInsensitive: false`,
+    `fuzzy: false`), symmetric `equals` flipping for supplied-LHS comparisons (guarded against
+    `DateTime` coercion asymmetry), same-row entitlement owner loop cutoffs, and declarative
+    `additionalRules`.
   - Optional **`subject.rowRuleShapes`**: callers can pass the distinct stored `permissionRules`
     values for any `permissionRules`-bearing resource (or `[]` if none exist) to reflect each shape
     once behind a `{ field: 'permissionRules', operator: 'equals', value: shape }` guard (with
@@ -44,14 +25,30 @@ Breaking, with no compatibility path (no users). Requires `@inixiative/json-rule
     instead of failing a global list query.
   - Fail-closed: throws exported `ReflectionRefusal` (`code`: `opaque_permix`, `callback_grant`,
     `row_permission_rules`, `cross_source_bridge`, `cycle`, `unsupported_condition`) whenever the
-    exact admitted record set cannot be represented statically.
+    exact admitted record set cannot be represented statically (including any rule referencing `$$.`).
+- **`makeRebacAdmittedActors(schemaMap, { additionalRules? })`**: reflects the inverse question
+  (*"who can take this action on this hydrated record?"*) by running `evaluate` with a requirement
+  algebra and leaf hooks (`WalkLeaves`).
+  - Returns `{ requirement, entitlementCandidates }`:
+    - `requirement`: exact, entitlement-free `ActorRequirement` (`boolean | { grant } | { rule } | { any } | { all }`) over non-superadmin actors' `permix` grants (`id: string | null`, where `null` means resource-wide grant only) and any supplied models omitted from `subject.bridgeData`.
+    - `entitlementCandidates`: flat superset of `{ resource, record, actions, anchors }` entitlement candidates (with `reachableFrom` action closure, polymorphic `kinds`, `down` filtering, same-resource path pruning, and active-stack cycle refusal) whose matching rows' holders are confirmed at the root via `makeRebacCheck`. Empty when `requirement` simplifies to `true` or `false`.
+  - Supports partial supplied `bridgeData` (e.g. give `actor:Clock` and/or `actor:Acting` while leaving other supplied models omitted), joined record bridges, declared lists (including dotted `ListCheck.rel` and `$$.` outer-record references), supplied lists (including joined bridges inside supplied list conditions), per-row `permissionRules`, and declarative `additionalRules`.
+  - Excludes superadmins by design.
+- **Dotted `ListCheck.rel` prefixes and lexical `$$.` outer-record scope:**
+  - Record list arms may walk followed to-one relations before a declared `/// @permissions(down: [...])`
+    list (e.g. `{ rel: 'artifact.artifactEffectivePermissions', arrayOperator: 'any', condition }`).
+  - A `{ rule }` lexically inside a record `ListCheck`'s `condition` may compare item fields against
+    the outer record using json-rules' `$$.` scope prefix (depth 2), validated against the outer
+    record's lens with scope-separated positivity; strictly lexical (never crosses action or `{ rel }`
+    hops). Exports `type ListOuterScope`.
 - **Declarative `AdditionalRules<R>` (replaces the `(resource, record) => [...]` callback):**
   - `AdditionalRules<R> = Partial<Record<R, Record<string, ActionRule>>>` — the same shape as
     `schemaMap.permissions[resource].actions`.
   - Accepted both at factory creation (`CheckOptions<R>`) and per call on `subject.additionalRules`
-    (`makeRebacCheck`, `makeRebacPaths`, `makeRebacAdmittedRecords`) and as the optional 4th argument
-    to `makeCanGrantEntitlement`, so a single factory instance scopes rules to the tenants in play
-    without an opaque callback. Passing a non-plain source or entry throws `TypeError`.
+    (`makeRebacCheck`, `makeRebacPaths`, `makeRebacAdmittedRecords`, `makeRebacAdmittedActors`) and
+    as the optional 4th argument to `makeCanGrantEntitlement`, so a single factory instance scopes
+    rules to the tenants in play without an opaque callback. Passing a non-plain source or entry
+    throws `TypeError`.
 
 ## 0.30.0 — layer-by-layer `hydrateMany` and batched `loadMany`
 

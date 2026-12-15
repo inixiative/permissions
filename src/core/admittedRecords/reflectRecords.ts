@@ -29,14 +29,16 @@ import {
   withoutOuterScope,
 } from '../lens';
 import { grantsOf } from '../permix';
+import { reflectCondition } from '../reflectCondition';
+import { ReflectionRefusal } from '../reflectionErrors';
 import { relationOf } from '../relations';
 import { fieldOfResource, modelOfResource } from '../resourceNames';
 import type { ResolvedSchemaMap } from '../schemaMap';
 import { scopeToCurrentElement } from '../scopeToCurrentElement';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from '../supplied';
 import type { ActionRule, AdditionalRules, Entitlement, PermixLike, Row } from '../types';
-import { type InvalidStoredRule, ReflectionRefusal } from './errors';
-import { idMatchCondition, reflectCondition } from './reflectCondition';
+import type { InvalidStoredRule } from './errors';
+import { idMatchCondition } from './idMatchCondition';
 
 type Position = {
   hopPath: string;
@@ -219,8 +221,9 @@ const reflectEntitlement = <R extends string>(
       ? true
       : reflectCondition(where, {
           schemaMap: context.schemaMap,
-          suppliedRow: () => suppliedRowFor(context, resource),
+          knownRow: () => suppliedRowFor(context, resource),
           path: `${path}.where`,
+          resource,
           ...(itemLenses ? { itemLenses } : {}),
         });
   if (whereCondition === false) return false;
@@ -449,8 +452,9 @@ export const reflectRule = <R extends string>(
     const itemLenses = at.under ? lensesAtRow(context.schemaMap, resource, at.under) : undefined;
     return reflectCondition(rule.rule, {
       schemaMap: context.schemaMap,
-      suppliedRow: () => suppliedRowFor(context, resource),
+      knownRow: () => suppliedRowFor(context, resource),
       path: locationOf(at, resource),
+      resource,
       ...(itemLenses ? { itemLenses } : {}),
     });
   }

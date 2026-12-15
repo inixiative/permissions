@@ -1,12 +1,14 @@
 import {
   ArrayOperator,
   type Condition,
+  check as checkRule,
   listFields,
   mapCondition,
   mapLeafSources,
   parseScopeRef,
 } from '@inixiative/json-rules';
 import { isPlainObject } from 'lodash-es';
+import type { Row } from './types';
 
 /**
  * Rewrite bare value-side `{ path }` references inside a `ListCheck` item condition so they target
@@ -75,3 +77,26 @@ export const namespaceOuterScopeFields = (rule: unknown): unknown => {
 
 export const stripOuterScopeSentinel = (message: string): string =>
   message.replaceAll(OUTER_SCOPE_SENTINEL, '');
+
+// Non-column key used solely to hand json-rules a 2-element scope stack `[outerRecord, item]` without cloning prefixes.
+const SYNTHETIC_LIST_KEY = '\u0000';
+
+/** Evaluate a `{ rule }` condition on `filled`, supplying `outerRecord` for any `$$.` outer-scope refs. */
+export const checkListItemRule = (
+  condition: Condition,
+  filled: Row,
+  outerRecord: Row | undefined,
+): boolean => {
+  if (outerRecord) {
+    const { scoped, outerPaths } = prepareListItemRule(condition);
+    if (outerPaths.length > 0) {
+      const wrapped = {
+        field: SYNTHETIC_LIST_KEY,
+        arrayOperator: ArrayOperator.any,
+        condition: scoped,
+      };
+      return checkRule(wrapped, { ...outerRecord, [SYNTHETIC_LIST_KEY]: [filled] }) === true;
+    }
+  }
+  return checkRule(condition, filled) === true;
+};

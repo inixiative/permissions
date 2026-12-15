@@ -9,11 +9,8 @@ import { makeCheckedMap } from '../walker';
 import type { InvalidStoredRule } from './errors';
 import { reflectRule } from './reflectRecords';
 
-export {
-  type InvalidStoredRule,
-  ReflectionRefusal,
-  type ReflectionRefusalCode,
-} from './errors';
+export { ReflectionRefusal, type ReflectionRefusalCode } from '../reflectionErrors';
+export type { InvalidStoredRule } from './errors';
 
 export type AdmittedRecordsOptions<R extends string = string> = CheckOptions<R> & {
   /**

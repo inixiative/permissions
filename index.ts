@@ -1,3 +1,4 @@
+export * from './src/core/admittedActors';
 export * from './src/core/admittedRecords';
 export * from './src/core/check';
 export * from './src/core/delegatedWhere';
