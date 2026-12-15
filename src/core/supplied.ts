@@ -76,6 +76,56 @@ export const suppliedListAt = (
   return target ? endpointKey({ fieldMap: target.mapName, model: target.modelName }) : undefined;
 };
 
+/**
+ * Walk `segments` from supplied model `startModel` through `stitchedSuppliedSet`, returning
+ * whether every supplied model read along the path is given in `bridgeData` (checking both
+ * `oneToOne` and `oneToMany` joined bridges via `entry.kind === 'bridge'`) and the terminal
+ * supplied model reached when walking relation/bridge hops.
+ *
+ * For a root supplied model (`requireStart = true`), an empty array `[]` still returns `given: true`
+ * so `recordWithSuppliedData` throws identically to `makeRebacCheck`; for a joined supplied bridge,
+ * `[]` leaves the joined model absent.
+ */
+export const suppliedPathGiven = (
+  schemaMap: ResolvedSchemaMap,
+  bridgeData: Record<string, Row[]> | undefined,
+  startModel: string,
+  segments: readonly string[],
+  requireStart = true,
+): { given: boolean; terminalModel?: string } => {
+  if (!suppliedModelAt(schemaMap, startModel)) return { given: false };
+  let given = bridgeData !== undefined;
+  let emptyEarly = false;
+  if (given && requireStart) {
+    const startRows = own(bridgeData as Record<string, Row[]>, startModel);
+    if (startRows === undefined) given = false;
+    else if (Array.isArray(startRows) && startRows.length === 0) emptyEarly = true;
+  }
+  let current = startModel;
+  for (const segment of segments) {
+    const at = suppliedModelAt(schemaMap, current);
+    if (!at) break;
+    const entry = fieldOf(at.fieldMap, at.modelName, segment);
+    if (!entry) break;
+    if (entry.kind === 'bridge') {
+      if (given && !emptyEarly) {
+        const farRows = own(bridgeData as Record<string, Row[]>, entry.type);
+        if (farRows === undefined) given = false;
+        else if (Array.isArray(farRows) && farRows.length === 0) emptyEarly = true;
+      }
+      current = entry.type;
+      continue;
+    }
+    const target = relationTargetOf(entry, at.mapName);
+    if (target) {
+      current = endpointKey({ fieldMap: target.mapName, model: target.modelName });
+      continue;
+    }
+    break;
+  }
+  return { given, terminalModel: current };
+};
+
 /** The supplied models the call gives one row of: the far end of a declared supplied bridge. A model joined from one is found by key, not given. */
 export const suppliedModelsAtRoot = (schemaMap: ResolvedSchemaMap): string[] => [
   ...new Set(schemaMap.suppliedBridges.map(({ endpoints: [, far] }) => endpointKey(far))),

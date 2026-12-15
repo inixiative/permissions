@@ -1,3 +1,15 @@
+## 0.32.0 — `makeRebacAdmittedActors` reverse reflection
+
+- **`makeRebacAdmittedActors(schemaMap, { additionalRules? })`**: reflects the inverse question
+  (*"who can take this action on this hydrated record?"*) by running `evaluate` with a requirement
+  algebra and leaf hooks (`WalkLeaves`).
+  - Returns `{ requirement, entitlementCandidates }`:
+    - `requirement`: exact, entitlement-free `ActorRequirement` (`boolean | { grant } | { rule } | { any } | { all }`) over non-superadmin actors' `permix` grants (`id: string | null`, where `null` means resource-wide grant only) and any supplied models omitted from `subject.bridgeData`.
+    - `entitlementCandidates`: flat superset of `{ resource, record, actions, anchors }` entitlement candidates (with `reachableFrom` action closure, polymorphic `kinds`, `down` filtering, and active-stack cycle refusal) whose matching rows' holders are confirmed at the root via `makeRebacCheck`. Empty when `requirement` simplifies to `true` or `false`.
+  - Supports partial supplied `bridgeData` (e.g. give `actor:Clock` and/or `actor:Acting` while leaving other supplied models omitted), joined record bridges, declared lists, supplied lists (including joined bridges inside supplied list conditions), per-row `permissionRules`, and declarative `additionalRules`.
+  - Excludes superadmins by design.
+- **Symmetric `equals` flipping in `reflectCondition`**: generalizing `reflectCondition` for both reflectors also allows `makeRebacAdmittedRecords` to reflect supplied-LHS `equals` leaves (such as `{ field: 'actor:User.id', operator: 'equals', path: 'ownerId' }`) instead of refusing them, while guarding `DateTime` coercion asymmetry.
+
 ## 0.31.0 — `makeRebacAdmittedRecords` and declarative `AdditionalRules`
 
 Breaking, with no compatibility path (no users). Requires `@inixiative/json-rules` `^4.10.0`.

@@ -1,6 +1,6 @@
 import { assertAdditionalRulesSource } from './additionalRules';
 import type { Algebra } from './algebra';
-import { evaluate, startOneCheck } from './evaluate';
+import { evaluate, startOneCheck, type WalkLeaves } from './evaluate';
 import { withExactStrings } from './exactStrings';
 import { answerOnce, freezeThenJudgeOnce } from './freezeThenJudgeOnce';
 import { idField } from './recordId';
@@ -88,7 +88,7 @@ export const makeWalker = <R extends string, T>(
     permix: PermixLike,
     subject: Subject<R>,
     actionOrRule: ActionRule,
-    above?: ReadonlySet<Row>,
+    options?: { above?: ReadonlySet<Row>; leaves?: WalkLeaves<R, T> },
   ): T => {
     assertAdditionalRulesSource(subject.additionalRules);
     const schemaMap = checkMap(subject.resource, actionOrRule);
@@ -110,11 +110,12 @@ export const makeWalker = <R extends string, T>(
           suppliedDictionary,
           ...(subject.bridgeData ? { bridgeData: subject.bridgeData } : {}),
           algebra,
+          ...(options?.leaves ? { leaves: options.leaves } : {}),
           ignoreWheres,
           additionalRuleSources,
           idField: idField(),
           oneCheck: startOneCheck(),
-          ...(above ? { above } : {}),
+          ...(options?.above ? { above: options.above } : {}),
         },
         permix,
         subject.resource,

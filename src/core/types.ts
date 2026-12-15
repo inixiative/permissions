@@ -48,7 +48,7 @@ export type Anchor = { resource: string; id: string; path?: string };
 /**
  * Declarative additional rules keyed by resource and action — the same shape as
  * `schemaMap.permissions[resource].actions`. ORed additively with the schema rule across `check`,
- * `paths`, `canGrantEntitlement`, and `admittedRecords`, and validated identically to stored rules.
+ * `paths`, `canGrantEntitlement`, `admittedRecords`, and `admittedActors`, and validated identically to stored rules.
  * Pass per call on `subject.additionalRules` to scope to the tenants in play, or on `CheckOptions`
  * for factory-wide rules.
  */

@@ -1,5 +1,7 @@
+import { lensesAtRow, type PositionUnderListItem, whyRelationPathCannotBeWalked } from './lens';
 import type { EntitlementEntry } from './permix';
 import { idField, recordId } from './recordId';
+import { ReflectionRefusal } from './reflectionErrors';
 import { followedToOneRelationsOf, type Relation, relationOf } from './relations';
 import type { ResolvedSchemaMap } from './schemaMap';
 import type { Anchor, Row } from './types';
@@ -89,4 +91,59 @@ export const rowsAbove = <R extends string>(
   climb(entry.anchor.resource as R, anchorRow);
   if (entry.anchor.path === undefined) rows.delete(anchorRow);
   return rows;
+};
+
+/**
+ * Every anchor reachable from `row` along followed to-one relations, enforcing polymorphic `kinds`
+ * and (when under a `ListCheck` item) `under`'s declared `down` tree — the exact inverse of
+ * `anchorRowReachedFrom(..., true)`. Throws `ReflectionRefusal('cycle')` when the hydrated row
+ * contains an active-path data cycle (infinitely many `anchor.path` strings).
+ */
+export const anchorsReachedFrom = <R extends string>(
+  schemaMap: ResolvedSchemaMap<R>,
+  resource: R,
+  row: Row,
+  field = idField(),
+  under?: PositionUnderListItem,
+): Anchor[] => {
+  const anchors: Anchor[] = [];
+  const rootLenses = under ? lensesAtRow(schemaMap, resource, under) : undefined;
+  const onStack = new Set<Row>([row]);
+
+  const selfId = recordId(row, field);
+  if (selfId !== undefined) anchors.push({ resource, id: selfId });
+
+  const visit = (currentResource: R, currentRow: Row, prefix: string) => {
+    for (const [segment, relation] of followedToOneRelationsOf(schemaMap, currentResource)) {
+      const next = currentRow[segment];
+      if (!next || typeof next !== 'object' || Array.isArray(next)) continue;
+      if (
+        relation.kinds &&
+        !relation.kinds.values.includes(currentRow[relation.kinds.field] as string)
+      )
+        continue;
+      const nextPath = prefix ? `${prefix}.${segment}` : segment;
+      if (rootLenses && whyRelationPathCannotBeWalked(schemaMap, rootLenses, nextPath) !== null)
+        continue;
+      const nextRow = next as Row;
+      if (onStack.has(nextRow))
+        throw new ReflectionRefusal(
+          'cycle',
+          `${resource}.${nextPath}`,
+          `hydrated data cycle along \`${resource}.${nextPath}\` produces infinitely many entitlement anchor paths`,
+        );
+      const nextId = recordId(nextRow, field);
+      if (nextId !== undefined)
+        anchors.push({ resource: relation.resource, id: nextId, path: nextPath });
+      onStack.add(nextRow);
+      try {
+        visit(relation.resource, nextRow, nextPath);
+      } finally {
+        onStack.delete(nextRow);
+      }
+    }
+  };
+
+  visit(resource, row, '');
+  return anchors;
 };

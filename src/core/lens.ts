@@ -460,6 +460,22 @@ export const issuesOfSuppliedListArm = (
   return issuesOf(condition, `${path}.condition`);
 };
 
+/** Whether `path` in `resource`'s rule lens resolves to a scalar `DateTime` column (record or supplied). */
+export const isDateTimePathInRuleLens = (
+  schemaMap: ResolvedSchemaMap,
+  resource: string,
+  path: string,
+): boolean => {
+  const lens = lensesAtRow(schemaMap, resource).rule;
+  if (!lens) return false;
+  const resolution = walkLensPath(lens, path);
+  return (
+    resolution.outcome === 'resolved' &&
+    resolution.terminal.entry.kind === 'scalar' &&
+    resolution.terminal.entry.type === 'DateTime'
+  );
+};
+
 /** Why an entitlement `where` read at `at` leaves the lens, or null. */
 export const whyWhereLeavesLensAtRow = (
   schemaMap: ResolvedSchemaMap,

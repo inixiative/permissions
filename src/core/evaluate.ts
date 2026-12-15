@@ -1,6 +1,7 @@
 import { own } from '@inixiative/field-map';
 import {
   type BridgeDictionary,
+  type Condition,
   check as checkRule,
   pathSegments,
   readOwnPath,
@@ -24,8 +25,16 @@ import type { ResolvedSchemaMap } from './schemaMap';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from './supplied';
 import type { ActionRule, AdditionalRules, ListCheck, PermixLike, Row } from './types';
 
+/** Optional leaf overrides for walks that reflect rather than decide (e.g. `makeRebacAdmittedActors`). */
+export type WalkLeaves<R extends string, T> = {
+  grant?: (walk: Walk<R, T>, resource: R, record: Row, action: string) => T;
+  entitled?: (walk: Walk<R, T>, resource: R, record: Row, action: string) => T;
+  rule?: (walk: Walk<R, T>, resource: R, record: Row, condition: Condition) => T;
+  suppliedList?: (walk: Walk<R, T>, resource: R, record: Row, rule: ListCheck) => T;
+};
+
 // One walk: the app's schema map, the schema, the bridge dictionary built on first use, and how
-// what it finds combines (a boolean for `check`, every admission for `paths`).
+// what it finds combines (a boolean for `check`, every admission for `paths`, a requirement for `admittedActors`).
 export type Walk<R extends string, T = boolean> = {
   schemaMap: ResolvedSchemaMap<R>;
   bridgeDictionary: () => BridgeDictionary | undefined;
@@ -34,6 +43,7 @@ export type Walk<R extends string, T = boolean> = {
   /** The check's `bridgeData`: every bridge's rows, the supplied models' read by each `{ rule }`. */
   bridgeData?: Record<string, Row[]>;
   algebra: Algebra<T>;
+  leaves?: WalkLeaves<R, T>;
   /** Declarative additional rule maps (options + per-call subject), ORed in beside each record's own `permissionRules`. */
   additionalRuleSources: readonly (AdditionalRules | undefined)[];
   /** The grant check's liveness walk: every entitlement `where` counts as holding. */
@@ -167,9 +177,11 @@ const walkAction = <R extends string, T>(
   const { algebra, oneCheck } = walk;
   // permix holds the actor's directly-granted (role-derived) actions — a grant short-circuits.
   const granted = () =>
-    permix.check(resource, actionOrRule, recordId(record, walk.idField))
-      ? algebra.unit
-      : algebra.none;
+    walk.leaves?.grant
+      ? walk.leaves.grant(walk, resource, record, actionOrRule)
+      : permix.check(resource, actionOrRule, recordId(record, walk.idField))
+        ? algebra.unit
+        : algebra.none;
   // why: a loop with no hop is a schema naming itself (a bug, it throws); one through a hop is data, and denies
   if (isNodeOnPath(walk, visited, key))
     return algebra.any([
@@ -269,7 +281,10 @@ const walkActionRules = <R extends string, T>(
   const merged: ActionRule = added.length ? { any: [schemaRule, ...added] } : schemaRule;
   return walk.algebra.any([
     () => evaluate(walk, permix, resource, record, merged, visited),
-    () => entitled(walk, permix, resource, record, actionOrRule, visited),
+    () =>
+      walk.leaves?.entitled
+        ? walk.leaves.entitled(walk, resource, record, actionOrRule)
+        : entitled(walk, permix, resource, record, actionOrRule, visited),
   ]);
 };
 
@@ -305,6 +320,7 @@ const walkRule = <R extends string, T>(
     // why: under an item only the declared down tree exists; a second list is never crossed
     if (walk.under) return algebra.none;
     if (suppliedModelAt(walk.schemaMap, pathSegments(rule.rel)[0] ?? '')) {
+      if (walk.leaves?.suppliedList) return walk.leaves.suppliedList(walk, resource, record, rule);
       const filled = recordWithSuppliedData(
         walk.schemaMap,
         resource,
@@ -369,6 +385,7 @@ const walkRule = <R extends string, T>(
   }
 
   if ('rule' in rule) {
+    if (walk.leaves?.rule) return walk.leaves.rule(walk, resource, record, rule.rule);
     const filled = recordWithSuppliedData(
       walk.schemaMap,
       resource,
