@@ -123,7 +123,7 @@ const compare = (
 describe('makeRebacAdmittedRecords', () => {
   test('the three factories share the policy and only the row checks take a record', () => {
     const schemaMap = schema(null);
-    const options = { additionalRules: () => [{ read: true }] };
+    const options = { additionalRules: { [document]: { read: true } } };
     const check = makeRebacCheck(schemaMap, options);
     const paths = makeRebacPaths(schemaMap, options);
     const admittedRecords = makeRebacAdmittedRecords(schemaMap, options);
@@ -132,7 +132,7 @@ describe('makeRebacAdmittedRecords', () => {
     expect(check).not.toHaveProperty('admittedRecords');
     expect(check(actor, subject, 'read')).toBe(true);
     expect(paths(actor, subject, 'read')).toHaveLength(1);
-    expect(() => admittedRecords(actor, { resource: document }, 'read')).toThrow(ReflectionRefusal);
+    expect(admittedRecords(actor, { resource: document }, 'read')).toBe(true);
   });
 
   test('reflection rejects a concrete record and inline rules, and accepts optional bridgeData', () => {
@@ -329,8 +329,6 @@ test('opaque, callback and stored policies refuse without executing user functio
     throw new Error('callback called');
   };
   refuses(schemaMap, { check: unexpected });
-  const admittedRecords = makeRebacAdmittedRecords(schemaMap, { additionalRules: unexpected });
-  expect(() => admittedRecords(actor, { resource: document }, 'read')).toThrow(ReflectionRefusal);
   const stored = schema(inSpace);
   stored.fieldMaps.db = {
     models: { ...models, Space: { fields: { id: text, permissionRules: text } } },

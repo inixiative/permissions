@@ -178,17 +178,30 @@ A row rule opens one record. An app may have other places a rule comes from: a t
 every record it owns, say. The library does not know what a tenant is, so the app hands it the rules:
 
 ```ts
-const check = makeRebacCheck(schemaMap, {
-  additionalRules: (resource, record) => rulesTheOwnersOf(record).map((rules) => rules[resource]),
-});
+const additionalRules: AdditionalRules = {
+  'db:Document': {
+    read: {
+      all: [
+        { rule: { field: 'organization.id', operator: Operator.equals, value: orgId } },
+        orgDocumentReadRule,
+      ],
+    },
+  },
+};
+
+// Pass per call on subject (for tenancy scoping) or once on CheckOptions:
+check(permix, { resource: 'db:Document', record, bridgeData, additionalRules }, 'read');
+admittedRecords(permix, { resource: 'db:Document', bridgeData, additionalRules }, 'read');
 ```
 
-Each entry is a rule set shaped like `permissionRules` (`action → ActionRule`). The function is
-asked for every record the walk reaches. `check` ORs each rule with the schema rule and the record's
-own rule, so it only widens, and it cannot add an action the schema lacks. Each rule is validated
-before it is merged, exactly as a row rule is. `makeRebacPaths` and `makeCanGrantEntitlement`
-take the same option. Pass it to `makeRebacAdmittedRecords` too. A rule that needs a record makes
-reflection throw `ReflectionRefusal` for non-superadmin holders. Validate each rule with `validateActionRule` before the app saves it, giving
+`additionalRules` is a plain `resource → action → ActionRule` map — the exact same shape as
+`schemaMap.permissions[resource].actions`. `check`, `paths`, `canGrantEntitlement`, and
+`admittedRecords` all OR each rule with the schema rule (and the record's own `permissionRules`
+during row checks), so it only widens. Each rule is validated before it is merged, exactly as a
+row rule is. Because `additionalRules` widens authority, always build it server-side from
+trusted stored rules (never from request input). Because the rules are declarative data rather than an opaque callback, passing only
+the tenants in scope lets `admittedRecords` reflect them directly into the query condition.
+Validate each rule with `validateActionRule` before the app saves it, giving
 the other rule sets that reach the record so a cycle through them is caught:
 
 ```ts
@@ -1255,9 +1268,9 @@ const condition = admittedRecords(permix, { resource }, action);
 ```
 
 `makeRebacAdmittedRecords` returns a `RebacAdmittedRecords` function. It takes a named
-action and an optional `bridgeData` map (rejecting `record`). It returns a json-rules
-`Condition`, or throws `ReflectionRefusal` (with `path` and `reason`) when the policy
-needs each record checked.
+action plus optional `bridgeData` and declarative `additionalRules` (rejecting `record`).
+It returns a json-rules `Condition`, or throws `ReflectionRefusal` (with `path` and `reason`)
+when the policy needs each record checked.
 
 Reflection delegates condition folding and deduplication to json-rules' `andCondition` and
 `orCondition`. Separate list checks stay separate because two different members can satisfy
@@ -1311,11 +1324,11 @@ columns. String comparisons stay exact. The same limits apply to entitlement con
 (which never read supplied rows) and the grantors' policies.
 
 When a policy cannot be reflected without checking records, `admittedRecords` throws
-`ReflectionRefusal` carrying `path` and `reason`. Examples include stored rules,
-`additionalRules`, callbacks, custom `PermixLike` implementations, joined cross-map
-bridge hops, recursion and expansion beyond the depth or work limit. One unsupported
-branch is enough, even inside an OR. The usual schema map validation errors still throw.
-Superadmins retain their normal access.
+`ReflectionRefusal` carrying `path` and `reason`. Examples include per-row
+`permissionRules` columns, grant callbacks, custom `PermixLike` implementations, joined
+cross-map bridge hops, recursion and expansion beyond the depth or work limit. One
+unsupported branch is enough, even inside an OR. The usual schema map and stored-rule
+validation errors still throw. Superadmins retain their normal access.
 
 The exactness guarantee concerns the in-memory json-rules check. Verify that the
 target query adapter and database return the same records before using a compiled

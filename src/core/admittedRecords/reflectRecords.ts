@@ -11,6 +11,7 @@ import {
   readOwnPath,
 } from '@inixiative/json-rules';
 import { isPlainObject } from 'lodash-es';
+import { additionalRuleMapsFor, validatedAdditionalRulesFor } from '../additionalRules';
 import { entitlementsForAction } from '../entitled';
 import { holdsOnSuppliedRow } from '../evaluate';
 import { permixId } from '../identity';
@@ -51,7 +52,7 @@ type ReflectionPosition = {
 type ReflectionState = {
   schemaMap: ResolvedSchemaMap;
   idFieldName: string;
-  additionalRules: AdditionalRules | undefined;
+  additionalRuleSources: readonly (AdditionalRules | undefined)[];
   bridgeData: Record<string, Row[]> | undefined;
   suppliedDictionary: () => BridgeDictionary | undefined;
   suppliedRows: Map<string, Row>;
@@ -321,7 +322,7 @@ const reflectNamedAction = (
   const table = installedPermissions(permix);
   if (!table) throw new ReflectionRefusal(path, 'unknown or unsettled permission table');
   if (table.superadmin) return true;
-  if (state.additionalRules || fieldOfResource(state.schemaMap, resource, 'permissionRules'))
+  if (fieldOfResource(state.schemaMap, resource, 'permissionRules'))
     throw new ReflectionRefusal(path, 'rules depend on the record');
   requireStringId(state.schemaMap, resource, state.idFieldName, path);
   if (action === 'all' || action === 'any' || action in Object.prototype)
@@ -333,6 +334,12 @@ const reflectNamedAction = (
   state.activeActions.add(key);
   try {
     const schemaRule = own(own(state.schemaMap.permissions, resource)?.actions, action) ?? null;
+    const extraRules = validatedAdditionalRulesFor(
+      state.schemaMap,
+      resource,
+      action,
+      additionalRuleMapsFor(resource, state.additionalRuleSources),
+    );
     const entries = entitlementsForAction(state.schemaMap, resource, action, (implying) => {
       const held = table.held(resource, implying);
       consumeBudget(state, path, depth, 1 + held.length);
@@ -341,6 +348,7 @@ const reflectNamedAction = (
     const condition = orCondition([
       reflectDirectGrants(state, position, action, table.grants),
       reflectActionRule(state, position, schemaRule),
+      ...extraRules.map((extra) => reflectActionRule(state, position, extra)),
       ...entries.map((entry) => reflectEntitlement(state, position, action, entry)),
     ]);
     state.memoizedActions.set(key, condition);
@@ -358,14 +366,14 @@ export const reflectAdmittedRecords = (
   permix: PermixLike,
   resource: string,
   action: string,
-  additionalRules: AdditionalRules | undefined,
+  additionalRuleSources: readonly (AdditionalRules | undefined)[],
   bridgeData: Record<string, Row[]> | undefined,
 ): Condition =>
   reflectNamedAction(
     {
       schemaMap,
       idFieldName: idField(),
-      additionalRules,
+      additionalRuleSources,
       bridgeData,
       suppliedDictionary: dictionaryOnceOver(bridgesBetweenSuppliedMaps(schemaMap), bridgeData),
       suppliedRows: new Map(),

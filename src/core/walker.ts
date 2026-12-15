@@ -63,7 +63,7 @@ export const makeWalker = <R extends string, T>(
   declared: SchemaMap<R>,
   algebra: Algebra<T>,
   ignoreWheres = false,
-  additionalRules?: AdditionalRules,
+  additionalRules?: AdditionalRules<R>,
 ) => {
   const checkedMap = makeCheckedMap(declared);
   // why: an inline rule passed again as the same object is judged once (and frozen); a fresh literal each call is judged each time
@@ -99,7 +99,7 @@ export const makeWalker = <R extends string, T>(
           ...(subject.bridgeData ? { bridgeData: subject.bridgeData } : {}),
           algebra,
           ignoreWheres,
-          ...(additionalRules ? { additionalRules } : {}),
+          additionalRuleSources: [additionalRules, subject.additionalRules],
           idField: idField(),
           oneCheck: startOneCheck(),
           ...(above ? { above } : {}),

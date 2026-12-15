@@ -24,7 +24,7 @@ export type RebacCheck<R extends string = string> = (
  */
 export const makeRebacCheck = <R extends string = string>(
   schemaMap: SchemaMap<R>,
-  { additionalRules }: CheckOptions = {},
+  { additionalRules }: CheckOptions<R> = {},
 ): RebacCheck<R> => {
   const walker = makeWalker(schemaMap, booleanAlgebra, false, additionalRules);
   return (permix, subject, actionOrRule) => walker(permix, subject, actionOrRule);
@@ -36,7 +36,7 @@ export type RebacPaths<R extends string = string> = (
   actionOrRule: ActionRule,
 ) => Admission[];
 
-export type PathsOptions = CheckOptions & { limit?: number };
+export type PathsOptions<R extends string = string> = CheckOptions<R> & { limit?: number };
 
 /**
  * Every way a check is admitted, on the same walk `check` runs: one {@link Admission} per way, each
@@ -47,7 +47,7 @@ export type PathsOptions = CheckOptions & { limit?: number };
  */
 export const makeRebacPaths = <R extends string = string>(
   schemaMap: SchemaMap<R>,
-  { limit = 20, additionalRules }: PathsOptions = {},
+  { limit = 20, additionalRules }: PathsOptions<R> = {},
 ): RebacPaths<R> => {
   const walker = makeWalker(schemaMap, pathsAlgebra(limit), false, additionalRules);
   return (permix, subject, actionOrRule) => walker(permix, subject, actionOrRule);

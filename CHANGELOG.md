@@ -1,14 +1,21 @@
-## 0.31.0 — reflect admitted records for a holder
+## 0.31.0 — reflect admitted records and declarative `additionalRules`
 
-- `makeRebacAdmittedRecords(schemaMap, options)` builds `admittedRecords(permix, { resource, bridgeData? }, action)`.
+- **Breaking:** `AdditionalRules<R>` is now a declarative `Partial<Record<R, Record<string, ActionRule>>>`
+  map (the same shape as `schemaMap.permissions[resource].actions`), replacing the opaque
+  `(resource, record) => ...` callback. Pass it per call on `subject.additionalRules` (or as the
+  4th argument to `canGrantEntitlement`) for tenancy scoping, or on `CheckOptions` for factory-wide
+  rules. `check`, `paths`, `canGrantEntitlement`, and `admittedRecords` all validate and OR in the
+  same declarative rules.
+- `makeRebacAdmittedRecords(schemaMap, options)` builds `admittedRecords(permix, { resource, bridgeData?, additionalRules? }, action)`.
   Use the same schema map and options as `makeRebacCheck` and `makeRebacPaths`.
   Returns a json-rules `Condition` for supported policies (including polymorphic `{ rel }` walks
   and polymorphic entitlement anchors, dotted to-one field paths, required and nullable scalar/enum
   columns, `exists`, null checks, positive `DateOperator`s, supplied `bridgeData` folding and path
-  substitution, declared list checks, and anchored entitlements backed by each grantor's permissions),
-  or throws `ReflectionRefusal` (with `path` and `reason`) when a policy requires per-record
-  checks. Delegates condition folding and traversal to `@inixiative/json-rules` `andCondition`,
-  `orCondition`, `conditionShape`, `mapCondition`, and `declaredEnumValues`.
+  substitution, declarative `additionalRules`, declared list checks, and anchored entitlements
+  backed by each grantor's permissions), or throws `ReflectionRefusal` (with `path` and `reason`)
+  when a policy requires per-record checks. Delegates condition folding and traversal to
+  `@inixiative/json-rules` `andCondition`, `orCondition`, `conditionShape`, `mapCondition`, and
+  `declaredEnumValues`.
 
 ## 0.30.0 — layer-by-layer `hydrateMany` and batched `loadMany`
 

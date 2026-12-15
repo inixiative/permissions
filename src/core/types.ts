@@ -36,6 +36,7 @@ export type Subject<R extends string = string> = {
   resource: R;
   record: Row;
   bridgeData?: Record<string, Row[]>;
+  additionalRules?: AdditionalRules<R>;
 };
 
 /**
@@ -45,17 +46,18 @@ export type Subject<R extends string = string> = {
 export type Anchor = { resource: string; id: string; path?: string };
 
 /**
- * More rule sets for a record, each `action → ActionRule`: the app decides where they come from
- * (the rows that own the record, for one). `check` ORs each with the schema rule and the record's
- * own `permissionRules`, so they only widen, and drops one it would refuse as a row rule.
+ * Declarative extra rules keyed by resource and action — the same shape as
+ * `schemaMap.permissions[resource].actions`. ORed additively with the schema rule across `check`,
+ * `paths`, `canGrantEntitlement`, and `admittedRecords`, and validated identically to stored rules.
+ * Pass per call on `subject.additionalRules` to scope to the tenants in play, or on `CheckOptions`
+ * for factory-wide rules.
  */
-export type AdditionalRules = (
-  resource: string,
-  record: Row,
-) => readonly (Record<string, ActionRule> | null | undefined)[];
+export type AdditionalRules<R extends string = string> = Partial<
+  Record<R, Record<string, ActionRule>>
+>;
 
-export type CheckOptions = {
-  additionalRules?: AdditionalRules;
+export type CheckOptions<R extends string = string> = {
+  additionalRules?: AdditionalRules<R>;
 };
 
 /**

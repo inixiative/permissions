@@ -9,7 +9,7 @@ export { ReflectionRefusal } from './errors';
 
 export type AdmittedRecordsSubject<R extends string = string> = Pick<
   Subject<R>,
-  'resource' | 'bridgeData'
+  'resource' | 'bridgeData' | 'additionalRules'
 > & { record?: never };
 
 export type RebacAdmittedRecords<R extends string = string> = (
@@ -24,21 +24,21 @@ export type RebacAdmittedRecords<R extends string = string> = (
  */
 export const makeRebacAdmittedRecords = <R extends string = string>(
   schemaMap: SchemaMap<R>,
-  { additionalRules }: CheckOptions = {},
+  { additionalRules }: CheckOptions<R> = {},
 ): RebacAdmittedRecords<R> => {
   const checkedMap = makeCheckedMap(schemaMap);
   return (permix, subject, action) => {
     if ('record' in subject)
       throw new TypeError('admittedRecords takes a subject without a record');
     if (typeof action !== 'string') throw new TypeError('admittedRecords takes a named action');
-    const { resource, bridgeData } = subject;
+    const { resource, bridgeData, additionalRules: callAdditionalRules } = subject;
     return withExactStrings(() =>
       reflectAdmittedRecords(
         checkedMap(resource),
         permix,
         resource,
         action,
-        additionalRules,
+        [additionalRules, callAdditionalRules],
         bridgeData,
       ),
     );

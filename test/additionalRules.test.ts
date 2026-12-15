@@ -1,7 +1,24 @@
 import { describe, expect, test } from 'bun:test';
-import { Operator } from '@inixiative/json-rules';
-import type { AdditionalRules, PermixLike, Row } from '../index';
-import { actorData, checkWithRules, mapOf, pathsWithRules, type Rules } from './schemaMaps';
+import { check as checkRule, Operator, toPrisma } from '@inixiative/json-rules';
+import {
+  type ActionRule,
+  type AdditionalRules,
+  createPermissions,
+  makeCanGrantEntitlement,
+  makeRebacAdmittedRecords,
+  makeRebacCheck,
+  makeRebacPaths,
+  type PermixLike,
+  type Row,
+} from '../index';
+import {
+  actorData,
+  checkWithRules,
+  mapOf,
+  mapWith,
+  pathsWithRules,
+  type Rules,
+} from './schemaMaps';
 
 const permix: PermixLike = {
   check: () => false,
@@ -31,131 +48,311 @@ const schema: Rules = {
   },
 };
 
-const schemaMap = mapOf(
+const text = { kind: 'scalar', type: 'String', isList: false, isRequired: true } as const;
+const baseMap = mapOf(
   { 'db:contact': { organization: 'db:organization' } },
   { 'db:organization': ['ownerId'], 'db:contact': ['label'] },
 );
+const schemaMap = {
+  ...baseMap,
+  fieldMaps: {
+    ...baseMap.fieldMaps,
+    db: {
+      models: {
+        organization: {
+          fields: {
+            id: text,
+            ownerId: text,
+          },
+        },
+        contact: {
+          fields: {
+            id: text,
+            organizationId: text,
+            organization: {
+              kind: 'object' as const,
+              type: 'organization',
+              isList: false,
+              isRequired: false,
+              fromFields: ['organizationId'],
+              toFields: ['id'],
+            },
+            label: { ...text, isRequired: false },
+          },
+        },
+      },
+    },
+  },
+};
 
-// The app's side: a record takes the rules its organization holds for its resource.
-const rulesOfTheOrganization: AdditionalRules = (resource, record) => [
-  ((record.organization as Row | undefined)?.rules as Record<string, never> | undefined)?.[
-    resource
-  ],
-];
-const check = checkWithRules(schemaMap, { additionalRules: rulesOfTheOrganization });
+const scopedToOrg = (orgId: string, rule: ActionRule): ActionRule => ({
+  all: [{ rule: { field: 'organization.id', operator: Operator.equals, value: orgId } }, rule],
+});
 
-const organization = (id: string, rules?: unknown): Row => ({ id, ownerId: `owner-${id}`, rules });
+const organization = (id: string): Row => ({ id, ownerId: `owner-${id}` });
 const contactOf = (owner: Row, fields: Row = {}): Row => ({
   id: 'contact-1',
   organizationId: owner.id,
   organization: owner,
   ...fields,
 });
-const can = (record: Row, action: string, resource = 'db:contact') =>
-  check(permix, schema, { resource, record, bridgeData: stranger }, action);
 
-describe('additional rules for a record', () => {
-  test('widen the action they name on that record, and nothing else', () => {
-    const open = organization('org-1', { 'db:contact': { read: true } });
-    expect(can(contactOf(organization('org-1')), 'read')).toBe(false);
-    expect(can(contactOf(open), 'read')).toBe(true);
-    expect(can(contactOf(open), 'manage')).toBe(false);
-    expect(can(contactOf(organization('org-2')), 'read')).toBe(false);
-    expect(can(open, 'read', 'db:organization')).toBe(false);
+const check = checkWithRules(schemaMap);
+const can = (
+  record: Row,
+  action: string,
+  additionalRules?: AdditionalRules,
+  resource = 'db:contact',
+) => check(permix, schema, { resource, record, bridgeData: stranger, additionalRules }, action);
+
+describe('declarative additional rules', () => {
+  test('widen only the scoped resource, tenant, and action they name — and reflect identically', async () => {
+    const additionalRules: AdditionalRules = {
+      'db:contact': { read: scopedToOrg('org-1', true) },
+    };
+    const org1 = organization('org-1');
+    const org2 = organization('org-2');
+    expect(can(contactOf(org1), 'read')).toBe(false);
+    expect(can(contactOf(org1), 'read', additionalRules)).toBe(true);
+    expect(can(contactOf(org1), 'manage', additionalRules)).toBe(false);
+    expect(can(contactOf(org2), 'read', additionalRules)).toBe(false);
+    expect(can(org1, 'read', additionalRules, 'db:organization')).toBe(false);
+
+    // Exact parity between check() and admittedRecords() — per-call tenancy scoping on one instance
+    const fullMap = mapWith(schemaMap, schema);
+    const checkOne = makeRebacCheck(fullMap);
+    const admitted = makeRebacAdmittedRecords(fullMap);
+    const actor = createPermissions();
+    const rows = [
+      { ...contactOf(org1), id: 'c1' },
+      { ...contactOf(org2), id: 'c2' },
+    ];
+    const condition = admitted(
+      actor,
+      { resource: 'db:contact', bridgeData: stranger, additionalRules },
+      'read',
+    );
+    for (const record of rows) {
+      expect(checkRule(condition, record) === true).toBe(
+        checkOne(
+          actor,
+          { resource: 'db:contact', record, bridgeData: stranger, additionalRules },
+          'read',
+        ),
+      );
+    }
+    expect(rows.filter((r) => checkRule(condition, r) === true).map((r) => r.id)).toEqual(['c1']);
+    expect(
+      toPrisma(condition, { map: fullMap.fieldMaps.db, model: 'contact' }).steps[0]?.operation,
+    ).toBe('where');
   });
 
-  test('are asked for every record the walk reaches, not only the first', () => {
+  test('apply at every resource a { rel } walk reaches, in both check() and admittedRecords()', () => {
     const viaOrganization: Rules = {
       permissions: {
         ...schema.permissions,
         'db:contact': { actions: { read: { rel: 'organization', action: 'read' } } },
       },
     };
-    const selfOpening: AdditionalRules = (resource, record) =>
-      resource === 'db:organization' ? [record.rules as Record<string, never>] : [];
-    const walked = checkWithRules(schemaMap, { additionalRules: selfOpening });
-    const at = (owner: Row) =>
-      walked(
-        permix,
-        viaOrganization,
-        { resource: 'db:contact', record: contactOf(owner), bridgeData: stranger },
-        'read',
+    const additionalRules: AdditionalRules = {
+      'db:organization': {
+        read: { rule: { field: 'id', operator: Operator.equals, value: 'org-1' } },
+      },
+    };
+    const fullMap = mapWith(schemaMap, viaOrganization);
+    const checkOne = makeRebacCheck(fullMap);
+    const admitted = makeRebacAdmittedRecords(fullMap);
+    const actor = createPermissions();
+    const rows = [
+      { ...contactOf(organization('org-1')), id: 'c1' },
+      { ...contactOf(organization('org-2')), id: 'c2' },
+    ];
+    const condition = admitted(
+      actor,
+      { resource: 'db:contact', bridgeData: stranger, additionalRules },
+      'read',
+    );
+    for (const record of rows) {
+      expect(checkRule(condition, record) === true).toBe(
+        checkOne(
+          actor,
+          { resource: 'db:contact', record, bridgeData: stranger, additionalRules },
+          'read',
+        ),
       );
-    expect(at(organization('org-1'))).toBe(false);
-    expect(at(organization('org-1', { read: true }))).toBe(true);
+    }
+    expect(rows.filter((r) => checkRule(condition, r) === true).map((r) => r.id)).toEqual(['c1']);
   });
 
-  test('take a condition on the record and on who is acting', () => {
-    const owner = organization('org-1', {
+  test('combine factory-level and per-call additionalRules additively and support conditions on record + actor', () => {
+    const factoryRules: AdditionalRules = {
       'db:contact': {
-        read: {
-          any: [
-            { rule: { field: 'label', operator: Operator.equals, value: 'public' } },
-            {
-              rule: {
-                all: [
-                  { field: 'actor:User.id', operator: Operator.exists },
-                  { field: 'label', operator: Operator.exists },
-                  { field: 'label', operator: Operator.equals, path: 'actor:User.id' },
-                ],
-              },
-            },
-          ],
-        },
+        read: scopedToOrg('org-1', {
+          rule: { field: 'label', operator: Operator.equals, value: 'public' },
+        }),
       },
-    });
-    expect(can(contactOf(owner, { label: 'public' }), 'read')).toBe(true);
-    expect(can(contactOf(owner, { label: 'stranger' }), 'read')).toBe(true);
-    expect(can(contactOf(owner, { label: 'private' }), 'read')).toBe(false);
+    };
+    const callRules: AdditionalRules = {
+      'db:contact': {
+        read: scopedToOrg('org-1', {
+          rule: {
+            all: [
+              { field: 'actor:User.id', operator: Operator.exists },
+              { field: 'label', operator: Operator.exists },
+              { field: 'label', operator: Operator.equals, path: 'actor:User.id' },
+            ],
+          },
+        }),
+      },
+    };
+    const fullMap = mapWith(schemaMap, schema);
+    const checkOne = makeRebacCheck(fullMap, { additionalRules: factoryRules });
+    const admitted = makeRebacAdmittedRecords(fullMap, { additionalRules: factoryRules });
+    const actor = createPermissions();
+    const org1 = organization('org-1');
+    const rows = [
+      { ...contactOf(org1, { label: 'public' }), id: 'public' },
+      { ...contactOf(org1, { label: 'stranger' }), id: 'self' },
+      { ...contactOf(org1, { label: 'private' }), id: 'private' },
+    ];
+    const condition = admitted(
+      actor,
+      { resource: 'db:contact', bridgeData: stranger, additionalRules: callRules },
+      'read',
+    );
+    for (const record of rows) {
+      expect(checkRule(condition, record) === true).toBe(
+        checkOne(
+          actor,
+          { resource: 'db:contact', record, bridgeData: stranger, additionalRules: callRules },
+          'read',
+        ),
+      );
+    }
+    expect(rows.filter((r) => checkRule(condition, r) === true).map((r) => r.id)).toEqual([
+      'public',
+      'self',
+    ]);
   });
 
-  test("add to the record's own rule: either one opens the action", () => {
-    const owner = organization('org-1', {
+  test("add to the record's own permissionRules: either one opens the action", () => {
+    const additionalRules: AdditionalRules = {
       'db:contact': {
-        read: { rule: { field: 'label', operator: Operator.equals, value: 'public' } },
+        read: scopedToOrg('org-1', {
+          rule: { field: 'label', operator: Operator.equals, value: 'public' },
+        }),
       },
-    });
-    expect(can(contactOf(owner, { label: 'private' }), 'read')).toBe(false);
+    };
+    const org1 = organization('org-1');
+    expect(can(contactOf(org1, { label: 'private' }), 'read', additionalRules)).toBe(false);
     expect(
-      can(contactOf(owner, { label: 'private', permissionRules: { read: true } }), 'read'),
+      can(
+        contactOf(org1, { label: 'private', permissionRules: { read: true } }),
+        'read',
+        additionalRules,
+      ),
     ).toBe(true);
   });
 
-  test('are refused, by a throw, when a rule is one the core refuses', () => {
-    const stored =
-      (rule: unknown, fields: Row = {}) =>
-      () =>
-        can(contactOf(organization('org-1', { 'db:contact': { read: rule } }), fields), 'read');
-    expect(stored('read')).toThrow('stored outside the map');
-    expect(stored({ rule: { field: 'label', operator: Operator.notEquals, value: 'x' } })).toThrow(
-      'stored outside the map',
-    );
-    expect(stored({ rule: { field: 'secret', operator: Operator.equals, value: 'x' } })).toThrow(
-      'stored outside the map',
-    );
+  test('refuse invalid, negative, cyclic, or out-of-lens additional rules identically in check and admittedRecords', () => {
+    const fullMap = mapWith(schemaMap, schema);
+    const checkOne = makeRebacCheck(fullMap);
+    const admitted = makeRebacAdmittedRecords(fullMap);
+    const actor = createPermissions();
+    const org1 = organization('org-1');
+
+    const cases: unknown[] = [
+      'read',
+      { rule: { field: 'label', operator: Operator.notEquals, value: 'x' } },
+      { rule: { field: 'secret', operator: Operator.equals, value: 'x' } },
+    ];
+    for (const rule of cases) {
+      const additionalRules = { 'db:contact': { read: rule } } as AdditionalRules;
+      expect(() =>
+        checkOne(
+          actor,
+          {
+            resource: 'db:contact',
+            record: contactOf(org1),
+            bridgeData: stranger,
+            additionalRules,
+          },
+          'read',
+        ),
+      ).toThrow('stored outside the map');
+      expect(() =>
+        admitted(actor, { resource: 'db:contact', bridgeData: stranger, additionalRules }, 'read'),
+      ).toThrow('stored outside the map');
+    }
+
+    // Cycle across permissionRules and additionalRules
     expect(() =>
-      can(
-        contactOf(organization('org-1', { 'db:contact': { read: 'manage' } }), {
-          permissionRules: { manage: 'read' },
-        }),
+      can(contactOf(org1, { permissionRules: { manage: 'read' } }), 'read', {
+        'db:contact': { read: 'manage' },
+      }),
+    ).toThrow('stored outside the map');
+
+    // Cycle purely inside additionalRules
+    const cyclic = { 'db:contact': { read: 'manage', manage: 'read' } } as AdditionalRules;
+    expect(() =>
+      admitted(
+        actor,
+        { resource: 'db:contact', bridgeData: stranger, additionalRules: cyclic },
         'read',
       ),
     ).toThrow('stored outside the map');
-    expect(can(contactOf(organization('org-1', { 'db:contact': 'everything' })), 'read')).toBe(
-      false,
+
+    // Non-plain source (e.g. legacy callback) or resource entry throws TypeError instead of silently dropping
+    expect(() => can(contactOf(org1), 'read', (() => []) as unknown as AdditionalRules)).toThrow(
+      TypeError,
     );
+    expect(() =>
+      can(contactOf(org1), 'read', { 'db:contact': 'everything' } as unknown as AdditionalRules),
+    ).toThrow(TypeError);
+    expect(() =>
+      admitted(
+        actor,
+        {
+          resource: 'db:contact',
+          bridgeData: stranger,
+          additionalRules: (() => []) as unknown as AdditionalRules,
+        },
+        'read',
+      ),
+    ).toThrow(TypeError);
   });
 
-  test('admit a path the same way the check does', () => {
-    const paths = pathsWithRules(schemaMap, { additionalRules: rulesOfTheOrganization });
+  test('admit paths and grant checks with the same declarative additionalRules', () => {
+    const additionalRules: AdditionalRules = {
+      'db:contact': { read: scopedToOrg('org-1', true) },
+    };
+    const paths = pathsWithRules(schemaMap);
     const at = (owner: Row) =>
       paths(
         permix,
         schema,
-        { resource: 'db:contact', record: contactOf(owner), bridgeData: stranger },
+        { resource: 'db:contact', record: contactOf(owner), bridgeData: stranger, additionalRules },
         'read',
       );
-    expect(at(organization('org-1'))).toHaveLength(0);
-    expect(at(organization('org-1', { 'db:contact': { read: true } })).length).toBeGreaterThan(0);
+    expect(at(organization('org-1')).length).toBeGreaterThan(0);
+    expect(at(organization('org-2'))).toHaveLength(0);
+
+    const fullMap = mapWith(schemaMap, schema);
+    const canGrant = makeCanGrantEntitlement(fullMap);
+    const entry = {
+      resource: 'db:contact',
+      anchor: { resource: 'db:organization', id: 'org-1', path: 'organization' },
+      actions: { read: true },
+    };
+    const pseudo = contactOf(organization('org-1'));
+    expect(canGrant(permix, entry, pseudo)).toBe(false);
+    expect(canGrant(permix, entry, pseudo, additionalRules)).toBe(true);
+    expect(
+      makeRebacPaths(fullMap)(
+        permix,
+        { resource: 'db:contact', record: pseudo, additionalRules },
+        'read',
+      ).length,
+    ).toBeGreaterThan(0);
   });
 });

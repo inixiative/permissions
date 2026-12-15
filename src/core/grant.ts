@@ -9,14 +9,15 @@ import type { EntitlementEntry } from './permix';
 import { reachableFrom } from './reachableFrom';
 import { resolvedSchemaMap } from './resolvedSchemaMap';
 import type { SchemaMap } from './schemaMap';
-import type { Anchor, CheckOptions, Entitlement, PermixLike, Row } from './types';
+import type { AdditionalRules, Anchor, CheckOptions, Entitlement, PermixLike, Row } from './types';
 import { makeWalker } from './walker';
 import { conjuncts } from './whereConjuncts';
 
-export type CanGrantEntitlement = (
+export type CanGrantEntitlement<R extends string = string> = (
   permix: PermixLike,
   entry: EntitlementEntry,
   pseudoRecord: Row,
+  additionalRules?: AdditionalRules<R>,
 ) => boolean;
 
 const sameAnchor = (a: Anchor, b: Anchor) =>
@@ -39,12 +40,12 @@ const narrows = (held: Entitlement, entry: EntitlementEntry) => {
  */
 export const makeCanGrantEntitlement = <R extends string = string>(
   schemaMap: SchemaMap<R>,
-  { additionalRules }: Pick<CheckOptions, 'additionalRules'> = {},
-): CanGrantEntitlement => {
+  { additionalRules }: Pick<CheckOptions<R>, 'additionalRules'> = {},
+): CanGrantEntitlement<R> => {
   const check = makeWalker(schemaMap, booleanAlgebra, false, additionalRules);
   const backs = makeWalker(schemaMap, booleanAlgebra, true, additionalRules);
 
-  return (permix, entry, pseudoRecord) => {
+  return (permix, entry, pseudoRecord, callAdditionalRules) => {
     if (
       entitlementProblem(entry) !== null ||
       whyEntitlementWhereLeavesLens(schemaMap, entry.resource, entry.where)
@@ -54,7 +55,11 @@ export const makeCanGrantEntitlement = <R extends string = string>(
     const actions = actionsEntryHolds(entry);
     const table = asOwner(permix);
     const above = rowsAbove(resolvedSchemaMap(schemaMap), entry, pseudoRecord);
-    const subject = { resource, record: pseudoRecord };
+    const subject = {
+      resource,
+      record: pseudoRecord,
+      ...(callAdditionalRules ? { additionalRules: callAdditionalRules } : {}),
+    };
     if (actions.every((action) => check(table, subject, action, above))) return true;
     const reached = actions.map((action) => ({
       action,
@@ -67,7 +72,7 @@ export const makeCanGrantEntitlement = <R extends string = string>(
       const lowers = (up: ReadonlySet<string>) =>
         [...up].some((action) => held.actions[action] === true);
       const owner = asOwner(held.owner);
-      const backed = (action: string) => backs(owner, { resource, record: pseudoRecord }, action);
+      const backed = (action: string) => backs(owner, subject, action);
       return (
         narrows(held, entry) &&
         reached.every(({ action, implying }) => lowers(implying) && backed(action))

@@ -1,5 +1,10 @@
 import { type BridgeDictionary, check as checkRule, pathSegments } from '@inixiative/json-rules';
 import { isNil, isPlainObject } from 'lodash-es';
+import {
+  additionalRuleMapsFor,
+  assertStoredActionRule,
+  validatedAdditionalRulesFor,
+} from './additionalRules';
 import type { Algebra } from './algebra';
 import { bridgeHop, lookupFar } from './bridgeHop';
 import { entitled } from './entitled';
@@ -12,7 +17,6 @@ import { identityKeyOfRow } from './rowKeys';
 import type { ResolvedSchemaMap } from './schemaMap';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from './supplied';
 import type { ActionRule, AdditionalRules, PermixLike, Row } from './types';
-import { validateActionRule } from './validateActionRule';
 
 // One walk: the app's schema map, the schema, the bridge dictionary built on first use, and how
 // what it finds combines (a boolean for `check`, every admission for `paths`).
@@ -24,8 +28,8 @@ export type Walk<R extends string, T = boolean> = {
   /** The check's `bridgeData`: every bridge's rows, the supplied models' read by each `{ rule }`. */
   bridgeData?: Record<string, Row[]>;
   algebra: Algebra<T>;
-  /** The app's extra rule sets for a record, ORed in beside its own `permissionRules`. */
-  additionalRules?: AdditionalRules;
+  /** Declarative extra rule maps (options + subject), ORed in beside schema and row rules. */
+  additionalRuleSources: readonly (AdditionalRules | undefined)[];
   /** The grant check's liveness walk: every entitlement `where` counts as holding. */
   ignoreWheres?: boolean;
   /**
@@ -223,35 +227,31 @@ const walkActionRules = <R extends string, T>(
 ): T => {
   const schemaRule = walk.schemaMap.permissions[resource]?.actions[actionOrRule] ?? null;
   const rowRules = record.permissionRules as Record<string, ActionRule> | null | undefined;
-  const additionalRules = (walk.additionalRules?.(resource, record) ?? []).filter(
-    (rules): rules is Record<string, ActionRule> => isPlainObject(rules),
-  );
-  // why: a stored or additional rule is judged as the map's own are: one that is not positive, loops or reads outside the lens throws
-  const holds = (rule: ActionRule) => {
-    const [problem] = validateActionRule(rule, {
-      schemaMap: walk.schemaMap,
-      resource,
-      action: actionOrRule,
-      rowRules,
-      additionalRules,
-    }).errors;
-    if (problem)
-      throw new Error(
-        `a rule for \`${resource}.${actionOrRule}\` stored outside the map is refused: \`${problem.path}\`: ${problem.message}`,
-      );
-    return true;
-  };
+  const additionalRules = additionalRuleMapsFor(resource, walk.additionalRuleSources);
   const node = `${resource}\u0000${actionOrRule}`;
   const rowRule = rowRules?.[actionOrRule];
   const rowRuleHolds =
     rowRule !== undefined &&
-    answerOnce(walk.oneCheck.rowRulesThatHold, record, node, () => holds(rowRule));
+    answerOnce(walk.oneCheck.rowRulesThatHold, record, node, () => {
+      assertStoredActionRule(
+        walk.schemaMap,
+        resource,
+        actionOrRule,
+        rowRule,
+        rowRules,
+        additionalRules,
+      );
+      return true;
+    });
   const additionalRulesThatHold = additionalRules.length
     ? answerOnce(walk.oneCheck.additionalRulesThatHold, record, node, () =>
-        additionalRules.flatMap((rules) => {
-          const rule = rules[actionOrRule];
-          return rule !== undefined && holds(rule) ? [rule] : [];
-        }),
+        validatedAdditionalRulesFor(
+          walk.schemaMap,
+          resource,
+          actionOrRule,
+          additionalRules,
+          rowRules,
+        ),
       )
     : [];
   // A record's own rule and the app's additional rules are additive (OR) with the schema rule: each can only widen.
