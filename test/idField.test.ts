@@ -40,10 +40,15 @@ describe('permissions.idField', () => {
   });
 
   test('unset, the grant is keyed by id and a uuid-keyed grant misses', async () => {
-    const organization = { id: 7, uuid: 'o-uuid' };
+    const organization = { id: 'org-7', uuid: 'o-uuid' };
     const record = { resource: 'db:organization', record: organization };
     expect(check(await granted('o-uuid'), schema, record, 'manage')).toBe(false);
-    expect(check(await granted('7'), schema, record, 'manage')).toBe(true);
+    expect(check(await granted('org-7'), schema, record, 'manage')).toBe(true);
+  });
+
+  test('non-string id values are not stringified to match string grants', async () => {
+    const record = { resource: 'db:organization', record: { id: 7 } };
+    expect(check(await granted('7'), schema, record, 'manage')).toBe(false);
   });
 
   test('scoped with engineGlobals.with, any field name: _id', async () => {

@@ -28,11 +28,6 @@ import type { ResolvedSchemaMap } from './schemaMap';
 import { suppliedModelAt } from './supplied';
 import type { Row } from './types';
 
-const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-
-export const isSafeBigInt = (value: bigint): boolean =>
-  value <= MAX_SAFE_BIGINT && value >= -MAX_SAFE_BIGINT;
-
 export const stripCurrentScope = (ref: string): string => {
   const parsed = parseScopeRef(ref);
   return parsed && parsed.depth === 1 ? parsed.path : ref;

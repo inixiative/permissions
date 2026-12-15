@@ -9,24 +9,15 @@ import {
 import { reflectCondition, stripCurrentScope } from '../reflectCondition';
 import type { ResolvedSchemaMap } from '../schemaMap';
 import { scopeToCurrentElement } from '../scopeToCurrentElement';
-import { suppliedPathGiven } from '../supplied';
+import { suppliedPathInBridgeData } from '../supplied';
 import type { ActionRule, ListCheck, Row } from '../types';
 import type { ActorRequirement } from './requirementAlgebra';
 
-export const isSuppliedPathGiven = (
-  schemaMap: ResolvedSchemaMap,
-  bridgeData: Record<string, Row[]> | undefined,
-  ref: string,
-): boolean => {
-  const [head, ...rest] = pathSegments(stripCurrentScope(ref));
-  if (!head) return false;
-  return suppliedPathGiven(schemaMap, bridgeData, head, rest, true).given;
-};
-
 /**
- * Reflect a supplied `ListCheck` (`actor:User.devices`) into either:
- * - `'given'` when every supplied model read by the list path and every joined bridge inside
- *   `rule.condition` is given in `bridgeData` (caller evaluates `holdsOnSuppliedList` concretely);
+ * Reflect a supplied `ListCheck` (`actor:User.devices` or a `oneToMany` supplied bridge like
+ * `actor:User.security:Membership`) into either:
+ * - `'given'` when every supplied model along `rule.rel` and every joined supplied bridge read
+ *   inside `rule.condition` is given in `bridgeData` (caller evaluates `holdsOnSuppliedList`);
  * - or a symbolic `ActorRequirement` (`false` or `{ rule: ArrayCondition }`).
  */
 export const reflectSuppliedList = <R extends string>(
@@ -37,13 +28,13 @@ export const reflectSuppliedList = <R extends string>(
 ): 'given' | ActorRequirement<R> => {
   const [head, ...rest] = pathSegments(stripCurrentScope(rule.rel));
   const listPath = head
-    ? suppliedPathGiven(schemaMap, bridgeData, head, rest, true)
+    ? suppliedPathInBridgeData(schemaMap, bridgeData, head, rest, true)
     : { given: false };
   const itemModel = listPath.given ? listPath.terminalModel : undefined;
 
   let allGiven = itemModel !== undefined;
 
-  const compileItem = (child: ActionRule, path: string): Condition => {
+  const reflectItem = (child: ActionRule, path: string): Condition => {
     if (typeof child === 'boolean') return child;
     if (child === null || typeof child !== 'object') return false;
     if ('rule' in child) {
@@ -52,7 +43,7 @@ export const reflectSuppliedList = <R extends string>(
         itemModel !== undefined &&
         !listFields(child.rule).every(
           (fieldPath) =>
-            suppliedPathGiven(
+            suppliedPathInBridgeData(
               schemaMap,
               bridgeData,
               itemModel,
@@ -72,16 +63,16 @@ export const reflectSuppliedList = <R extends string>(
     }
     if ('any' in child)
       return orCondition(
-        child.any.map((branch, index) => compileItem(branch, `${path}.any[${index}]`)),
+        child.any.map((branch, index) => reflectItem(branch, `${path}.any[${index}]`)),
       );
     if ('all' in child)
       return andCondition(
-        child.all.map((branch, index) => compileItem(branch, `${path}.all[${index}]`)),
+        child.all.map((branch, index) => reflectItem(branch, `${path}.all[${index}]`)),
       );
     return false;
   };
 
-  const itemCondition = compileItem(rule.condition, `${resource}.${rule.rel}`);
+  const itemCondition = reflectItem(rule.condition, `${resource}.${rule.rel}`);
   if (allGiven) return 'given';
   if (itemCondition === false) return false;
   return {

@@ -6,6 +6,8 @@ import {
   indexBridges,
   type JoinedBridge,
   parseEndpointKey,
+  parseScopeRef,
+  pathSegments,
   type Row,
   recordWithBridgeData,
   relationTargetOf,
@@ -77,16 +79,16 @@ export const suppliedListAt = (
 };
 
 /**
- * Walk `segments` from supplied model `startModel` through `stitchedSuppliedSet`, returning
- * whether every supplied model read along the path is given in `bridgeData` (checking both
- * `oneToOne` and `oneToMany` joined bridges via `entry.kind === 'bridge'`) and the terminal
- * supplied model reached when walking relation/bridge hops.
+ * Walk `segments` from supplied model `startModel` through `stitchedSuppliedSet`, checking
+ * `bridgeData` at every supplied bridge hop (`entry.kind === 'bridge'`, both `oneToOne` and
+ * `oneToMany`) and returning whether every required supplied model is given plus the terminal
+ * supplied model reached along relation/bridge hops.
  *
  * For a root supplied model (`requireStart = true`), an empty array `[]` still returns `given: true`
  * so `recordWithSuppliedData` throws identically to `makeRebacCheck`; for a joined supplied bridge,
  * `[]` leaves the joined model absent.
  */
-export const suppliedPathGiven = (
+export const suppliedPathInBridgeData = (
   schemaMap: ResolvedSchemaMap,
   bridgeData: Record<string, Row[]> | undefined,
   startModel: string,
@@ -124,6 +126,19 @@ export const suppliedPathGiven = (
     break;
   }
   return { given, terminalModel: current };
+};
+
+/** Whether every supplied model and joined supplied bridge read by `ref` is given in `bridgeData`. */
+export const isSuppliedPathGiven = (
+  schemaMap: ResolvedSchemaMap,
+  bridgeData: Record<string, Row[]> | undefined,
+  ref: string,
+): boolean => {
+  const parsed = parseScopeRef(ref);
+  const bare = parsed && parsed.depth === 1 ? parsed.path : ref;
+  const [head, ...rest] = pathSegments(bare);
+  if (!head) return false;
+  return suppliedPathInBridgeData(schemaMap, bridgeData, head, rest, true).given;
 };
 
 /** The supplied models the call gives one row of: the far end of a declared supplied bridge. A model joined from one is found by key, not given. */

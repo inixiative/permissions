@@ -1,5 +1,5 @@
-export * from './src/core/admittedActors';
-export * from './src/core/admittedRecords';
+export * from './src/core/admittedActors/admittedActors';
+export * from './src/core/admittedRecords/admittedRecords';
 export * from './src/core/check';
 export * from './src/core/delegatedWhere';
 export type { PermissionsEngineGlobals } from './src/core/engineGlobals';
@@ -30,6 +30,7 @@ export {
 export { pseudoRecordsBelowAnchor, pseudoRecordsOfEntitlement } from './src/core/pseudoRecords';
 export { reachableFrom } from './src/core/reachableFrom';
 export * from './src/core/redundantEntitlements';
+export * from './src/core/reflectionErrors';
 export { suppliedMapNamesOf } from './src/core/resolvedSchemaMap';
 export type {
   PolymorphicAxis,

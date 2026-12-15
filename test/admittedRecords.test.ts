@@ -645,7 +645,7 @@ describe('makeRebacAdmittedRecords', () => {
     expect(checkRule(cond, rows[1] as Row)).not.toBe(true);
   });
 
-  test('parses Int primary-key grants and drops unmatchable grant IDs', async () => {
+  test('non-String idField columns do not match string grants and keep parity with check', async () => {
     const p = createPermissions();
     await p.setup([
       { resource: 'db:NumericItem', id: '42', actions: { read: true } },
@@ -657,12 +657,49 @@ describe('makeRebacAdmittedRecords', () => {
       { id: 43, label: 'b' },
     ];
     const cond = assertParity(p, 'db:NumericItem', 'read', rows);
-    expect(cond).toEqual({
-      field: 'id',
-      operator: Operator.equals,
-      value: 42,
-      caseInsensitive: false,
-    });
+    expect(cond).toBe(false);
+
+    const specialMap: SchemaMap = {
+      fieldMaps: {
+        db: {
+          models: {
+            BigEvent: {
+              fields: {
+                id: { kind: 'scalar', type: 'BigInt', isList: false, isRequired: true },
+              },
+            },
+            DecItem: {
+              fields: {
+                id: { kind: 'scalar', type: 'Decimal', isList: false, isRequired: true },
+              },
+            },
+          },
+        },
+      },
+      permissions: {
+        'db:BigEvent': { actions: { read: false } },
+        'db:DecItem': { actions: { read: false } },
+      },
+    };
+    const specialAdmitted = makeRebacAdmittedRecords(specialMap);
+    const specialCheck = makeRebacCheck(specialMap);
+    const specialPermix = createPermissions();
+    await specialPermix.setup([
+      { resource: 'db:BigEvent', id: '9007199254740993', actions: { read: true } },
+      { resource: 'db:DecItem', id: '12.34', actions: { read: true } },
+    ]);
+    expect(specialAdmitted(specialPermix, { resource: 'db:BigEvent' }, 'read')).toBe(false);
+    expect(
+      specialCheck(
+        specialPermix,
+        { resource: 'db:BigEvent', record: { id: 9007199254740993n } },
+        'read',
+      ),
+    ).toBe(false);
+    expect(specialAdmitted(specialPermix, { resource: 'db:DecItem' }, 'read')).toBe(false);
+    expect(
+      specialCheck(specialPermix, { resource: 'db:DecItem', record: { id: 12.34 } }, 'read'),
+    ).toBe(false);
   });
 
   test('entitlements: where out-of-lens self-relation denies, owner loops cut off to false, diamond memoization stays exact', async () => {
@@ -961,80 +998,35 @@ describe('makeRebacAdmittedRecords', () => {
     expect(checkRule(mixedCondition, hydratedRow)).toBe(true);
   });
 
-  test('BigInt beyond MAX_SAFE_INTEGER and Decimal id columns fail closed with unsupported_condition', async () => {
-    const specialMap: SchemaMap = {
-      fieldMaps: {
-        db: {
-          models: {
-            BigEvent: {
-              fields: {
-                id: { kind: 'scalar', type: 'BigInt', isList: false, isRequired: true },
-              },
-            },
-            DecItem: {
-              fields: {
-                id: { kind: 'scalar', type: 'Decimal', isList: false, isRequired: true },
-              },
-            },
-          },
-        },
-      },
-      permissions: {
-        'db:BigEvent': { actions: { read: false } },
-        'db:DecItem': { actions: { read: false } },
-      },
-    };
-    const specialAdmitted = makeRebacAdmittedRecords(specialMap);
-    const p = createPermissions();
-    await p.setup([
-      { resource: 'db:BigEvent', id: '9007199254740993', actions: { read: true } },
-      { resource: 'db:DecItem', id: '12.34', actions: { read: true } },
-    ]);
-    try {
-      specialAdmitted(p, { resource: 'db:BigEvent' }, 'read');
-      expect.unreachable();
-    } catch (err) {
-      expect(err).toBeInstanceOf(ReflectionRefusal);
-      expect((err as ReflectionRefusal).code).toBe('unsupported_condition');
-    }
-    try {
-      specialAdmitted(p, { resource: 'db:DecItem' }, 'read');
-      expect.unreachable();
-    } catch (err) {
-      expect(err).toBeInstanceOf(ReflectionRefusal);
-      expect((err as ReflectionRefusal).code).toBe('unsupported_condition');
-    }
-  });
-
   test('permix.setup keeps concurrent setup grants and does not mutate on validation failure', async () => {
     const concurrent = createPermissions();
     await Promise.all([
-      concurrent.setup({ resource: 'db:NumericItem', id: '1', actions: { read: true } }),
-      concurrent.setup({ resource: 'db:NumericItem', id: '2', actions: { read: true } }),
+      concurrent.setup({ resource: 'db:Space', id: 's1', actions: { manage: true } }),
+      concurrent.setup({ resource: 'db:Space', id: 's2', actions: { manage: true } }),
     ]);
-    expect(admitted(concurrent, { resource: 'db:NumericItem' }, 'read')).toEqual({
+    expect(admitted(concurrent, { resource: 'db:Space' }, 'manage')).toEqual({
       field: 'id',
       operator: Operator.in,
-      value: [1, 2],
+      value: ['s1', 's2'],
       caseInsensitive: false,
     });
 
     const validated = createPermissions();
-    await validated.setup({ resource: 'db:NumericItem', id: '1', actions: { read: true } });
+    await validated.setup({ resource: 'db:Space', id: 's1', actions: { manage: true } });
     await expect(
       validated.setup([
-        { resource: 'db:NumericItem', id: '2', actions: { read: true } },
+        { resource: 'db:Space', id: 's2', actions: { manage: true } },
         {
-          resource: 'db:NumericItem',
-          anchor: { resource: 'db:NumericItem', id: '2' },
-          actions: { read: true },
+          resource: 'db:Space',
+          anchor: { resource: 'db:Space', id: 's2' },
+          actions: { manage: true },
         },
       ]),
     ).rejects.toThrow('an entry with `anchor` needs setup');
-    expect(admitted(validated, { resource: 'db:NumericItem' }, 'read')).toEqual({
+    expect(admitted(validated, { resource: 'db:Space' }, 'manage')).toEqual({
       field: 'id',
       operator: Operator.equals,
-      value: 1,
+      value: 's1',
       caseInsensitive: false,
     });
   });
