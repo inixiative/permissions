@@ -1,8 +1,9 @@
+import { own } from '@inixiative/field-map';
 import type { Condition } from '@inixiative/json-rules';
 import { castArray } from 'lodash-es';
 import { createPermix } from 'permix';
 import { entitlementProblem } from './entitlementProblem';
-import { permixId } from './identity';
+import { originOf, permixId } from './identity';
 import { coversEntitlement } from './redundantEntitlements';
 import type { Anchor, Entitlement, PermixLike } from './types';
 
@@ -64,14 +65,33 @@ const validate = (entry: PermissionEntry, owner: PermixLike | undefined): void =
     throw new Error('an entry with `anchor` needs setup(entries, { owner }): whoever granted it');
 };
 
-/**
- * A thin, role-agnostic wrapper over `permix`. Holds the actor's granted actions (keyed by
- * `resource` or `resource:id`), its entitlements (kept beside the table, each with the table of
- * whoever granted it), and a superadmin bypass. Who is acting is not held here: the check reads it
- * from the supplied rows of its call's `data`.
- * App code populates it from roles/entitlements (hydration stays app-side); the rebac
- * {@link makeRebacCheck} engine reads it back through the {@link PermixLike} slice.
- */
+export type InstalledGrants = 'opaque' | 'callback' | 'all' | string[];
+
+const grantReaders = new WeakMap<object, (resource: string, action: string) => InstalledGrants>();
+
+/** Inspect the grants installed on a permix created by `createPermissions` without invoking callbacks. */
+export const grantsOf = (permix: PermixLike, resource: string, action: string): InstalledGrants =>
+  grantReaders.get(originOf(permix))?.(resource, action) ?? 'opaque';
+
+// Mirrors permix's own checkWithRules: `'all'`/`'any'` read every own entry of the entity object,
+// while any other action reads only that single key.
+const evalActionState = (
+  actions: ActionState | undefined,
+  action: string,
+): 'callback' | boolean => {
+  if (!actions) return false;
+  if (action === 'all' || action === 'any') {
+    const values = Object.values(actions);
+    if (values.some((value) => typeof value === 'function')) return 'callback';
+    return action === 'any'
+      ? values.some((value) => Boolean(value))
+      : values.every((value) => Boolean(value));
+  }
+  const value = own(actions, action);
+  if (typeof value === 'function') return 'callback';
+  return Boolean(value);
+};
+
 export type Permix<Action extends string = string> = {
   check: (resource: string, action: Action, id?: string, data?: unknown) => boolean;
   setup: (
@@ -88,26 +108,28 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
   const permix = createPermix<Record<string, { action: Action }>>();
   let isSuperadmin = false;
   let accumulated: PermissionState = {};
+  const idGrants = new Map<string, Set<string>>();
   let entitlements = new Map<string, Entitlement[]>();
   let granted = new Map<string, EntitlementEntry[]>();
 
-  return {
+  const handle: Permix<Action> = {
     check: (resource, action, id, data) => {
       if (isSuperadmin) return true;
       // Only probe entities we actually set up: an unregistered key makes permix log a spurious
       // "Incorrect entity name" warning on every deny (the engine probes speculatively). Gating on
       // `accumulated` is equivalent — an unregistered entity is never granted — and stays quiet.
-      const granted = (key: string) => key in accumulated && permix.check(key, action, data);
+      const hasGrant = (key: string) => key in accumulated && permix.check(key, action, data);
       // An id-keyed grant is checked first, then the resource-wide grant: a "read all documents"
       // grant (set up with no id) must still apply when checking a specific record id.
-      if (id && granted(`${resource}:${id}`)) return true;
-      return granted(resource);
+      if (id && hasGrant(`${resource}:${id}`)) return true;
+      return hasGrant(resource);
     },
     setup: async (perms, options) => {
       const entries = castArray(perms);
       for (const entry of entries) validate(entry, options?.owner);
       if (options?.replace) {
         accumulated = {};
+        idGrants.clear();
         entitlements = new Map();
         granted = new Map();
       }
@@ -142,6 +164,14 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
         // Merge, don't overwrite: successive setups for the same key are additive — e.g. a `read`
         // grant then a `manage` grant on `organization:o1` must leave both actions in place.
         accumulated[key] = { ...accumulated[key], ...actions };
+        if (id) {
+          let ids = idGrants.get(resource);
+          if (!ids) {
+            ids = new Set();
+            idGrants.set(resource, ids);
+          }
+          ids.add(id);
+        }
       }
       await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
     },
@@ -152,4 +182,22 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     isSuperadmin: () => isSuperadmin,
     getJSON: () => permix.dehydrate() as Record<string, Record<string, boolean>>,
   };
+
+  grantReaders.set(handle, (resource, action) => {
+    if (isSuperadmin) return 'all';
+    const resourceLevel = evalActionState(own(accumulated, resource), action);
+    if (resourceLevel === 'callback') return 'callback';
+    if (resourceLevel) return 'all';
+    const ids = idGrants.get(resource);
+    if (!ids) return [];
+    const matched: string[] = [];
+    for (const id of ids) {
+      const idLevel = evalActionState(own(accumulated, `${resource}:${id}`), action);
+      if (idLevel === 'callback') return 'callback';
+      if (idLevel) matched.push(id);
+    }
+    return matched;
+  });
+
+  return handle;
 };

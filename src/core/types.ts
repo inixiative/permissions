@@ -27,15 +27,16 @@ export type ActionRule =
 export type ResourcePermission = { actions: Record<string, ActionRule> };
 
 /**
- * What the check evaluates against: the `record`, its (map-qualified) `resource`, and `bridgeData` — the
- * rows of every bridge per `map:Model`, the shape json-rules' `indexBridges` takes: a joined bridge's
- * far rows, which a `rel` walk across it finds by key, and each supplied model's one row (`actor:User`),
- * which every `{ rule }` on the walk reads. The engine fills them; a record never brings its own.
+ * What the check evaluates against: the `record`, its (map-qualified) `resource`, optional
+ * `bridgeData` — the rows of every bridge per `map:Model`, the shape json-rules' `indexBridges`
+ * takes (a joined bridge's far rows and each supplied model's one row, e.g. `actor:User`) — and
+ * optional per-call `additionalRules` scoped to the tenants in play.
  */
 export type Subject<R extends string = string> = {
   resource: R;
   record: Row;
   bridgeData?: Record<string, Row[]>;
+  additionalRules?: AdditionalRules<R>;
 };
 
 /**
@@ -45,17 +46,18 @@ export type Subject<R extends string = string> = {
 export type Anchor = { resource: string; id: string; path?: string };
 
 /**
- * More rule sets for a record, each `action → ActionRule`: the app decides where they come from
- * (the rows that own the record, for one). `check` ORs each with the schema rule and the record's
- * own `permissionRules`, so they only widen, and drops one it would refuse as a row rule.
+ * Declarative additional rules keyed by resource and action — the same shape as
+ * `schemaMap.permissions[resource].actions`. ORed additively with the schema rule across `check`,
+ * `paths`, `canGrantEntitlement`, and `admittedRecords`, and validated identically to stored rules.
+ * Pass per call on `subject.additionalRules` to scope to the tenants in play, or on `CheckOptions`
+ * for factory-wide rules.
  */
-export type AdditionalRules = (
-  resource: string,
-  record: Row,
-) => readonly (Record<string, ActionRule> | null | undefined)[];
+export type AdditionalRules<R extends string = string> = Partial<
+  Record<R, Record<string, ActionRule>>
+>;
 
-export type CheckOptions = {
-  additionalRules?: AdditionalRules;
+export type CheckOptions<R extends string = string> = {
+  additionalRules?: AdditionalRules<R>;
 };
 
 /**

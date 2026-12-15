@@ -1,3 +1,28 @@
+## 0.31.0 — `makeRebacAdmittedRecords` and declarative `AdditionalRules`
+
+Breaking, with no compatibility path (no users). Requires `@inixiative/json-rules` `^4.10.0`.
+
+- **`makeRebacAdmittedRecords(schemaMap, { additionalRules? })`**: reflects an action (or inline
+  `ActionRule`) for one `permix` and resource into an exact `json-rules` `Condition` matching
+  `makeRebacCheck` on every hydrated record — ready for `toPrisma` or `toWhereSql`.
+  - Handles direct grants (`String`, `Int`, safe `BigInt`, and enum primary keys; colon-safe ID
+    storage), superadmin, polymorphic `{ rel, action }` hops (no `kinds` filter, matching `evaluate`),
+    polymorphic entitlement `anchor.path` hops (with `kinds` filter, matching `anchorRowReachedFrom`),
+    declared list arms (`arrayOperator: 'any'`, rewriting bare item value paths to `$.` / `$$.`, and
+    enforcing `down` boundaries identically across `check` and `admittedRecords`), supplied
+    `bridgeData` rows and supplied list arms, exact-string stamping (`caseInsensitive: false`,
+    `fuzzy: false`), same-row entitlement owner loop cutoffs, and declarative `additionalRules`.
+  - Fail-closed: throws exported `ReflectionRefusal` (`code`: `opaque_permix`, `callback_grant`,
+    `row_permission_rules`, `cross_source_bridge`, `cycle`, `unsupported_condition`) whenever the
+    exact admitted record set cannot be represented statically.
+- **Declarative `AdditionalRules<R>` (replaces the `(resource, record) => [...]` callback):**
+  - `AdditionalRules<R> = Partial<Record<R, Record<string, ActionRule>>>` — the same shape as
+    `schemaMap.permissions[resource].actions`.
+  - Accepted both at factory creation (`CheckOptions<R>`) and per call on `subject.additionalRules`
+    (`makeRebacCheck`, `makeRebacPaths`, `makeRebacAdmittedRecords`) and as the optional 4th argument
+    to `makeCanGrantEntitlement`, so a single factory instance scopes rules to the tenants in play
+    without an opaque callback. Passing a non-plain source or entry throws `TypeError`.
+
 ## 0.30.0 — layer-by-layer `hydrateMany` and batched `loadMany`
 
 Breaking, with no compatibility path (no users).

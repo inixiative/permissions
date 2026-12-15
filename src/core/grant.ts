@@ -1,7 +1,9 @@
 import { isEqual } from 'lodash-es';
 import { actionsEntryHolds } from './actionsEntryHolds';
+import { assertAdditionalRulesSource } from './additionalRules';
 import { booleanAlgebra } from './algebra';
 import { rowsAbove } from './anchorPath';
+import { entitlementsForAction } from './entitled';
 import { entitlementProblem } from './entitlementProblem';
 import { asOwner } from './identity';
 import { whyEntitlementWhereLeavesLens } from './lens';
@@ -9,14 +11,15 @@ import type { EntitlementEntry } from './permix';
 import { reachableFrom } from './reachableFrom';
 import { resolvedSchemaMap } from './resolvedSchemaMap';
 import type { SchemaMap } from './schemaMap';
-import type { Anchor, CheckOptions, Entitlement, PermixLike, Row } from './types';
+import type { AdditionalRules, Anchor, CheckOptions, Entitlement, PermixLike, Row } from './types';
 import { makeWalker } from './walker';
 import { conjuncts } from './whereConjuncts';
 
-export type CanGrantEntitlement = (
+export type CanGrantEntitlement<R extends string = string> = (
   permix: PermixLike,
   entry: EntitlementEntry,
   pseudoRecord: Row,
+  additionalRules?: AdditionalRules<R>,
 ) => boolean;
 
 const sameAnchor = (a: Anchor, b: Anchor) =>
@@ -35,16 +38,18 @@ const narrows = (held: Entitlement, entry: EntitlementEntry) => {
  * takes every action `entry` names on `pseudoRecord`, counting an entitlement
  * only on a row above the granted record (`rowsAbove`), marked `grantsBelow`, without a `where`.
  * Failing that, the entry narrows one entitlement the writer holds, and its granter still takes
- * each action on `pseudoRecord` in a walk that counts every `where` as holding.
+ * each action on `pseudoRecord` in a walk that counts every `where` as holding. Pass optional
+ * per-call `additionalRules` as the 4th argument to scope additional rules to the tenants in play.
  */
 export const makeCanGrantEntitlement = <R extends string = string>(
   schemaMap: SchemaMap<R>,
-  { additionalRules }: Pick<CheckOptions, 'additionalRules'> = {},
-): CanGrantEntitlement => {
+  { additionalRules }: Pick<CheckOptions<R>, 'additionalRules'> = {},
+): CanGrantEntitlement<R> => {
   const check = makeWalker(schemaMap, booleanAlgebra, false, additionalRules);
   const backs = makeWalker(schemaMap, booleanAlgebra, true, additionalRules);
 
-  return (permix, entry, pseudoRecord) => {
+  return (permix, entry, pseudoRecord, callAdditionalRules) => {
+    assertAdditionalRulesSource(callAdditionalRules);
     if (
       entitlementProblem(entry) !== null ||
       whyEntitlementWhereLeavesLens(schemaMap, entry.resource, entry.where)
@@ -54,20 +59,24 @@ export const makeCanGrantEntitlement = <R extends string = string>(
     const actions = actionsEntryHolds(entry);
     const table = asOwner(permix);
     const above = rowsAbove(resolvedSchemaMap(schemaMap), entry, pseudoRecord);
-    const subject = { resource, record: pseudoRecord };
+    const subject = {
+      resource,
+      record: pseudoRecord,
+      ...(callAdditionalRules ? { additionalRules: callAdditionalRules } : {}),
+    };
     if (actions.every((action) => check(table, subject, action, above))) return true;
     const reached = actions.map((action) => ({
       action,
       implying: reachableFrom(schemaMap, resource, action),
     }));
-    const candidates = [...(reached[0]?.implying ?? [])].flatMap(
-      (action) => permix.entitlements?.(resource, action) ?? [],
-    );
+    const candidates = actions[0]
+      ? entitlementsForAction(schemaMap, permix, resource, actions[0])
+      : [];
     return candidates.some((held) => {
       const lowers = (up: ReadonlySet<string>) =>
         [...up].some((action) => held.actions[action] === true);
       const owner = asOwner(held.owner);
-      const backed = (action: string) => backs(owner, { resource, record: pseudoRecord }, action);
+      const backed = (action: string) => backs(owner, subject, action);
       return (
         narrows(held, entry) &&
         reached.every(({ action, implying }) => lowers(implying) && backed(action))
