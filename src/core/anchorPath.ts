@@ -94,10 +94,10 @@ export const rowsAbove = <R extends string>(
 };
 
 /**
- * Every anchor reachable from `row` along followed to-one relations, enforcing polymorphic `kinds`
- * and (when under a `ListCheck` item) `under`'s declared `down` tree — the exact inverse of
- * `anchorRowReachedFrom(..., true)`. Throws `ReflectionRefusal('cycle')` when the hydrated row
- * contains an active-path data cycle (infinitely many `anchor.path` strings).
+ * Every valid entitlement anchor reachable from `row` along followed to-one relations, enforcing
+ * polymorphic `kinds`, `under`'s declared `down` tree, and `entitlementProblem`'s rule that a
+ * pathed anchor lands on another resource (`relation.resource !== resource`). Throws
+ * `ReflectionRefusal('cycle')` when the hydrated row contains an active-path data cycle.
  */
 export const anchorsReachedFrom = <R extends string>(
   schemaMap: ResolvedSchemaMap<R>,
@@ -133,7 +133,7 @@ export const anchorsReachedFrom = <R extends string>(
           `hydrated data cycle along \`${resource}.${nextPath}\` produces infinitely many entitlement anchor paths`,
         );
       const nextId = recordId(nextRow, field);
-      if (nextId !== undefined)
+      if (nextId !== undefined && relation.resource !== resource)
         anchors.push({ resource: relation.resource, id: nextId, path: nextPath });
       onStack.add(nextRow);
       try {

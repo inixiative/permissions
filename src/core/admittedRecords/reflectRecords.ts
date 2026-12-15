@@ -28,12 +28,13 @@ import {
 } from '../lens';
 import { grantsOf } from '../permix';
 import { reflectCondition, scopeToCurrentElement } from '../reflectCondition';
+import { ReflectionRefusal } from '../reflectionErrors';
 import { listOf, relationOf } from '../relations';
 import { fieldOfResource, modelOfResource } from '../resourceNames';
 import type { ResolvedSchemaMap } from '../schemaMap';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from '../supplied';
 import type { ActionRule, AdditionalRules, Entitlement, PermixLike, Row } from '../types';
-import { type InvalidStoredRule, ReflectionRefusal } from './errors';
+import type { InvalidStoredRule } from './errors';
 import { idMatchCondition } from './idMatchCondition';
 
 type Position = {

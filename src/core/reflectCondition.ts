@@ -28,15 +28,10 @@ import type { ResolvedSchemaMap } from './schemaMap';
 import { suppliedModelAt } from './supplied';
 import type { Row } from './types';
 
-export const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
+const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
 
 export const isSafeBigInt = (value: bigint): boolean =>
   value <= MAX_SAFE_BIGINT && value >= -MAX_SAFE_BIGINT;
-
-const hasUnsafeBigInt = (value: unknown): boolean =>
-  typeof value === 'bigint'
-    ? !isSafeBigInt(value)
-    : Array.isArray(value) && value.some(hasUnsafeBigInt);
 
 export const stripCurrentScope = (ref: string): string => {
   const parsed = parseScopeRef(ref);
@@ -217,22 +212,19 @@ export const reflectCondition = (
       );
 
     const knownValue = readOwnPath(knownRow(), knownField) ?? null;
-    if (hasUnsafeBigInt(knownValue))
-      throw new ReflectionRefusal(
-        'unsupported_condition',
-        path,
-        `BigInt value on \`${knownField}\` exceeds the safe integer range`,
-      );
 
     let coerceType = node.coerceType;
-    if (coerceType === undefined) {
+    if (coerceType === undefined && resource !== undefined) {
+      const targetIsDateTime = isDateTimePathInRuleLens(schemaMap, resource, symbolicField);
       if (knownValue instanceof Date) {
+        if (!targetIsDateTime)
+          throw new ReflectionRefusal(
+            'unsupported_condition',
+            path,
+            `Date value on \`${knownField}\` compared against non-DateTime path \`${symbolicField}\` without \`coerceType\` cannot be reflected statically`,
+          );
         coerceType = 'DateTime';
-      } else if (
-        knownValue !== null &&
-        resource !== undefined &&
-        isDateTimePathInRuleLens(schemaMap, resource, symbolicField)
-      ) {
+      } else if (knownValue !== null && targetIsDateTime) {
         throw new ReflectionRefusal(
           'unsupported_condition',
           path,
@@ -308,19 +300,14 @@ export const reflectCondition = (
 
 /**
  * Rewrite bare value-side `{ path }` references inside a `ListCheck` item condition so they target
- * the list element (`$.<path>`, or `$$.<path>` under a nested scalar array) rather than the root record.
+ * the list element (`$.<path>`) rather than the root record.
  */
 export const scopeToCurrentElement = (condition: Condition): Condition =>
-  mapCondition<number>(
-    condition,
-    {
-      below: (_node, depth) => depth + 1,
-      after: (node, depth) =>
-        mapLeafSources(node, (source) => {
-          if ('path' in source && typeof source.path === 'string' && !parseScopeRef(source.path))
-            return { ...source, path: `${'$'.repeat(depth + 1)}.${source.path}` };
-          return source;
-        }) as Condition,
-    },
-    0,
-  );
+  mapCondition(condition, {
+    after: (node) =>
+      mapLeafSources(node, (source) => {
+        if ('path' in source && typeof source.path === 'string' && !parseScopeRef(source.path))
+          return { ...source, path: `$.${source.path}` };
+        return source;
+      }) as Condition,
+  });

@@ -299,13 +299,22 @@ const entitledUsers = holders.filter((user) =>
 - **Grant scope (`id: string | null`):** `{ grant: { resource, action, id: 'o1' } }` matches either
   an id-keyed grant on `resource:o1` or a resource-wide grant on `resource`; `id: null` matches a
   resource-wide grant ONLY.
-- **Partial supplied `bridgeData`:** Supplied models given in `bridgeData` fold concretely (a root
-  supplied model with `[]` throws like `makeRebacCheck`; a joined supplied model with `[]` folds as
-  absent); omitted supplied models remain symbolic in `{ rule }`.
+- **Partial supplied `bridgeData` & residual `{ rule }`:** Supplied models given in `bridgeData`
+  fold concretely (a root supplied model with `[]` throws like `makeRebacCheck`; a joined supplied
+  model with `[]` folds as absent). Omitted supplied models remain symbolic in `{ rule }`, whose
+  paths are keyed by supplied model name (e.g. `{ 'actor:Acting': { model: 'User' }, 'actor:Token': { integrationId } }`)
+  with exact-string defaults (`caseInsensitive: false`, `fuzzy: false`) already stamped on every
+  leaf so `check(rule, actorRow)` evaluates identically without extra options. For pure-grant
+  queries (such as notification recipients), pass `actor:Acting` (and `actor:Clock`) so actor-kind
+  leaves fold away.
+- **Root confirmation needs full `bridgeData`:** When confirming entitlement holders with
+  `makeRebacCheck`, pass each holder's own full `bridgeData` (`subjectFor(user, record)`).
 - **Superadmins excluded by design:** Add superadmins at the app layer when auditing who has access.
 - **Fail-closed refusals:** Throws `ReflectionRefusal` when a `{ rule }` cannot be reflected over
-  omitted supplied paths (only `equals` flips symmetrically) or when a hydrated data cycle yields
-  infinitely many entitlement anchor paths.
+  omitted supplied paths — only `equals` flips symmetrically (so date comparisons like `expiresAt`
+  against an omitted `actor:Clock`, or flipped `equals` where a `DateTime` column holds a raw ISO
+  string/number or a `Date` compares against a non-`DateTime` column without `coerceType`, refuse
+  loudly) — or when a hydrated data cycle yields infinitely many entitlement anchor paths.
 
 ## Crossing a list: some item passes
 

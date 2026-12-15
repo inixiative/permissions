@@ -1023,6 +1023,14 @@ describe('makeRebacAdmittedActors', () => {
       ),
     ).toThrow(ReflectionRefusal);
 
+    // Date on known LHS compared against non-DateTime (String) symbolic column without coerceType MUST refuse
+    expect(() =>
+      admittedActors(
+        { resource: 'db:Contact', record: { id: 'c1', expiresAt: new Date(iso) } },
+        ruleFieldEqualsPath('expiresAt', 'actor:Token.integrationId'),
+      ),
+    ).toThrow(ReflectionRefusal);
+
     // Non-invertible operators refuse fail-closed
     for (const operator of [
       Operator.startsWith,
@@ -1268,6 +1276,17 @@ describe('makeRebacAdmittedActors', () => {
       { resource: 'db:Organization', id: 'o1', path: 'left.organization' },
       { resource: 'db:Space', id: 's-right', path: 'right' },
       { resource: 'db:Organization', id: 'o1', path: 'right.organization' },
+    ]);
+
+    // Same-resource pathed anchor (Space -> parent Space) is pruned per entitlementProblem, while
+    // walking through parent to another resource (parent.organization) is kept.
+    const parentSpace = { id: 's-parent', organizationId: 'o1', organization: org };
+    const childSpace = { id: 's-child', parentId: 's-parent', parent: parentSpace };
+    const childResult = admittedActors({ resource: 'db:Space', record: childSpace }, 'read');
+    const childSpaceCand = childResult.entitlementCandidates.find((c) => c.resource === 'db:Space');
+    expect(childSpaceCand?.anchors).toEqual([
+      { resource: 'db:Space', id: 's-child' },
+      { resource: 'db:Organization', id: 'o1', path: 'parent.organization' },
     ]);
 
     // Data cycle: spaceA.parent = spaceB, spaceB.parent = spaceA
