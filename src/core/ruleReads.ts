@@ -9,7 +9,6 @@ import {
   lensesAtRow,
   walkListPath,
   whyRelationPathCannotBeWalked,
-  withoutOuterScope,
 } from './lens';
 import { relationOf } from './relations';
 import { modelOfResource, whyNameIsNoModel } from './resourceNames';
@@ -64,7 +63,7 @@ export const walkRelationPath = (
   return {
     landed: from.under
       ? lensesAtRow(schemaMap, current, {
-          ...withoutOuterScope(from.under),
+          ...from.under,
           prefix: [...from.under.prefix, ...run],
         })
       : lensesAtRow(schemaMap, current),
@@ -81,16 +80,13 @@ export const relIssues = (
 ): ValidationIssue[] => {
   const { resource, under } = at;
   const follow = (landed: LensesAtRow, action: string): ValidationIssue[] => {
-    const scopedLanded = landed.under
-      ? { ...landed, under: withoutOuterScope(landed.under) }
-      : landed;
-    const key = `${scopedLanded.resource}\u0000${action}\u0000${scopedLanded.under?.prefix.join('.')}`;
+    const key = `${landed.resource}\u0000${action}\u0000${landed.under?.prefix.join('.')}`;
     if (!seen || seen.has(key)) return [];
     seen.add(key);
     return relIssues(
       schemaMap,
-      scopedLanded,
-      schemaMap.permissions[scopedLanded.resource]?.actions[action] ?? null,
+      landed,
+      schemaMap.permissions[landed.resource]?.actions[action] ?? null,
       path,
       seen,
     );

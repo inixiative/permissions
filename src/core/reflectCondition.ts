@@ -2,6 +2,7 @@ import {
   andCondition,
   type Condition,
   type ConditionNode,
+  check as checkRule,
   conditionShape,
   getValueShape,
   hasNoOperand,
@@ -15,7 +16,7 @@ import {
   readOwnPath,
   ValueShape,
 } from '@inixiative/json-rules';
-import { isPlainObject, omit } from 'lodash-es';
+import { omit } from 'lodash-es';
 import {
   isDateTimePathInRuleLens,
   issueRefusesTheRead,
@@ -24,7 +25,6 @@ import {
 } from './lens';
 import { ReflectionRefusal } from './reflectionErrors';
 import type { ResolvedSchemaMap } from './schemaMap';
-import { checkListItemRule, prepareListItemRule } from './scopeToCurrentElement';
 import { suppliedModelAt } from './supplied';
 import type { Row } from './types';
 
@@ -36,11 +36,6 @@ export const isSafeBigInt = (value: bigint): boolean =>
 export const stripCurrentScope = (ref: string): string => {
   const parsed = parseScopeRef(ref);
   return parsed && parsed.depth === 1 ? parsed.path : ref;
-};
-
-const outerScopePath = (ref: string): string | null => {
-  const parsed = parseScopeRef(ref);
-  return parsed && parsed.depth === 2 ? parsed.path : null;
 };
 
 export const isSuppliedPath = (schemaMap: ResolvedSchemaMap, ref: string): boolean => {
@@ -96,18 +91,6 @@ const assertPlainData = (value: unknown, path: string): void => {
   }
 };
 
-const hasNoDateOperand = (node: ConditionNode): boolean => {
-  if ('value' in node) {
-    if (node.value == null) return true;
-    if (Array.isArray(node.value) && node.value.some((value) => value == null)) return true;
-  }
-  if (isPlainObject(node.offset)) {
-    const offset = node.offset as Record<string, unknown>;
-    if ('value' in offset && offset.value == null) return true;
-  }
-  return false;
-};
-
 const stampExactStrings = (node: ConditionNode): ConditionNode => {
   const operator = node.operator as Operator;
   if (getValueShape(operator, 'field') === ValueShape.none) return node;
@@ -127,8 +110,6 @@ type ReflectConditionOptions = {
   isKnownPath?: (ref: string) => boolean;
   /** Lazily supplies the row holding every known path's value. */
   knownRow: () => Row;
-  /** Outer record for `$$.` list-item references (when concrete, e.g. `admittedActors`). When omitted, any `$$.` ref fails closed. */
-  outerRow?: Row;
   path: string;
   /** Resource for the record side, used to guard DateTime coercion asymmetry when flipping `equals`. */
   resource?: string;
@@ -144,38 +125,13 @@ type ReflectConditionOptions = {
  */
 export const reflectCondition = (
   condition: Condition,
-  {
-    schemaMap,
-    isKnownPath,
-    knownRow,
-    outerRow,
-    path,
-    resource,
-    itemLenses,
-  }: ReflectConditionOptions,
+  { schemaMap, isKnownPath, knownRow, path, resource, itemLenses }: ReflectConditionOptions,
 ): Condition => {
   assertPlainData(condition, path);
 
-  if (outerRow === undefined) {
-    // why: json-rules `toPrisma`/`toSql` refuse `$$.` outer-scope refs, so reflect fails closed with ReflectionRefusal.
-    const [outerPath] = prepareListItemRule(condition).outerPaths;
-    if (outerPath !== undefined)
-      throw new ReflectionRefusal(
-        'unsupported_condition',
-        path,
-        `outer-scope ref \`$$.${outerPath}\` cannot be reflected into a compiled query`,
-      );
-  }
-
   const known = isKnownPath ?? ((ref: string) => isSuppliedPath(schemaMap, ref));
-  const isKnownRef = (ref: string): boolean =>
-    (outerRow !== undefined && outerScopePath(ref) !== null) || known(stripCurrentScope(ref));
-  const readKnownRef = (ref: string): unknown => {
-    const outPath = outerRow !== undefined ? outerScopePath(ref) : null;
-    return outPath !== null && outerRow !== undefined
-      ? readOwnPath(outerRow, outPath)
-      : readOwnPath(knownRow(), stripCurrentScope(ref));
-  };
+  const isKnownRef = (ref: string): boolean => known(stripCurrentScope(ref));
+  const readKnownRef = (ref: string): unknown => readOwnPath(knownRow(), stripCurrentScope(ref));
 
   const substituteSources = (
     leaf: ConditionNode,
@@ -227,8 +183,7 @@ export const reflectCondition = (
       }
       return source;
     });
-    if (symbolicPaths.length === 0)
-      return checkListItemRule(node as Condition, knownRow(), outerRow);
+    if (symbolicPaths.length === 0) return checkRule(node as Condition, knownRow()) === true;
 
     const [symbolicField] = symbolicPaths;
     if (
@@ -318,15 +273,15 @@ export const reflectCondition = (
         const { node: substituted, missingShift } = substituteSources(normalized);
         if (missingShift) return false;
 
-        if (shape === 'date')
-          return hasNoDateOperand(substituted) ? false : (substituted as Condition);
-
         if (
-          'value' in substituted &&
-          hasNoOperand(substituted as { operator: Operator; offset?: never }, substituted.value)
+          hasNoOperand(
+            substituted as Parameters<typeof hasNoOperand>[0],
+            'value' in substituted ? substituted.value : {},
+          )
         )
           return false;
 
+        if (shape === 'date') return substituted as Condition;
         return stampExactStrings(substituted) as Condition;
       },
     },
