@@ -8,8 +8,13 @@ import {
   orCondition,
   pathSegments,
   prefixConditionFields,
+  type RuleValue,
 } from '@inixiative/json-rules';
-import { additionalRuleMapsFor, validatedAdditionalRulesFor } from '../additionalRules';
+import {
+  additionalRuleMapsFor,
+  storedActionRuleError,
+  validatedAdditionalRulesFor,
+} from '../additionalRules';
 import { anchorPathRelations } from '../anchorPath';
 import { bridgeHop } from '../bridgeHop';
 import { entitlementsForAction } from '../entitled';
@@ -27,7 +32,7 @@ import { fieldOfResource, modelOfResource } from '../resourceNames';
 import type { ResolvedSchemaMap } from '../schemaMap';
 import { bridgesWalkedFromRecords, recordWithSuppliedData, suppliedModelAt } from '../supplied';
 import type { ActionRule, AdditionalRules, Entitlement, PermixLike, Row } from '../types';
-import { ReflectionRefusal } from './errors';
+import { type InvalidStoredRule, ReflectionRefusal } from './errors';
 import { idMatchCondition, reflectCondition, scopeToCurrentElement } from './reflectCondition';
 
 type Position = {
@@ -41,7 +46,11 @@ type ReflectionContext<R extends string> = {
   bridgeData?: Record<string, Row[]>;
   suppliedDictionary: () => BridgeDictionary | undefined;
   additionalRuleSources: readonly (AdditionalRules<R> | undefined)[];
+  rowRuleShapes?: Partial<Record<R, readonly Record<string, ActionRule>[]>>;
+  onInvalidStoredRule?: (info: InvalidStoredRule) => void;
+  reportedInvalidRules: Set<string>;
   suppliedRows: Map<string, Row>;
+  pinnedRowShapes: Map<string, Record<string, ActionRule>>;
   activeRecursion: Set<string>;
   activeAtHop: Set<string>;
 };
@@ -63,6 +72,86 @@ const suppliedRowFor = <R extends string>(context: ReflectionContext<R>, resourc
 
 const locationOf = (at: Position, resource: string, detail?: string): string =>
   `${at.hopPath ? `${at.hopPath}:` : ''}${resource}${detail ? `.${detail}` : ''}`;
+
+const reportInvalidStoredRule = <R extends string>(
+  context: ReflectionContext<R>,
+  info: InvalidStoredRule,
+): void => {
+  if (!context.onInvalidStoredRule) return;
+  const key = `${info.source}\u0000${info.resource}\u0000${info.action}\u0000${info.error.message}`;
+  if (context.reportedInvalidRules.has(key)) return;
+  context.reportedInvalidRules.add(key);
+  context.onInvalidStoredRule(info);
+};
+
+const reflectRowRuleShape = <R extends string>(
+  context: ReflectionContext<R>,
+  permix: PermixLike,
+  resource: R,
+  action: string,
+  shape: Record<string, ActionRule>,
+  additionalRuleMaps: readonly Record<string, ActionRule>[],
+  at: Position,
+  emitGuard: boolean,
+): Condition => {
+  const rule = own(shape, action);
+  if (rule === undefined) return false;
+  const error = storedActionRuleError(
+    context.schemaMap,
+    resource,
+    action,
+    rule,
+    shape,
+    additionalRuleMaps,
+  );
+  if (error) {
+    if (context.onInvalidStoredRule) {
+      reportInvalidStoredRule(context, { resource, action, source: 'rowRule', rule, error });
+      return false;
+    }
+    throw error;
+  }
+  const residual = reflectRule(context, permix, resource, rule, at);
+  if (residual === false) return false;
+  if (!emitGuard) return residual;
+  const guard: Condition = {
+    field: 'permissionRules',
+    operator: Operator.equals,
+    value: shape as unknown as RuleValue,
+    caseInsensitive: false,
+  };
+  return andCondition([guard, residual]);
+};
+
+const reflectRowRulesForAction = <R extends string>(
+  context: ReflectionContext<R>,
+  permix: PermixLike,
+  resource: R,
+  action: string,
+  shapes: readonly Record<string, ActionRule>[],
+  additionalRuleMaps: readonly Record<string, ActionRule>[],
+  at: Position,
+): Condition[] => {
+  const pinned = context.pinnedRowShapes.get(at.hopPath);
+  if (pinned !== undefined)
+    return [
+      reflectRowRuleShape(context, permix, resource, action, pinned, additionalRuleMaps, at, false),
+    ];
+  // Pin each shape at `at.hopPath` while reflecting its body so nested action delegations on the
+  // same row cannot mix two different rows' shapes (avoiding spurious cross-row cycles).
+  const arms: Condition[] = [];
+  for (const shape of shapes) {
+    context.pinnedRowShapes.set(at.hopPath, shape);
+    try {
+      arms.push(
+        reflectRowRuleShape(context, permix, resource, action, shape, additionalRuleMaps, at, true),
+      );
+    } finally {
+      context.pinnedRowShapes.delete(at.hopPath);
+    }
+  }
+  return arms;
+};
 
 const reflectEntitlement = <R extends string>(
   context: ReflectionContext<R>,
@@ -169,11 +258,18 @@ const reflectNamedAction = <R extends string>(
       `\`${resource}\` has no field map and cannot be reflected statically`,
     );
 
-  if (fieldOfResource(context.schemaMap, resource, 'permissionRules'))
+  const hasRowPermissionRules = Boolean(
+    fieldOfResource(context.schemaMap, resource, 'permissionRules'),
+  );
+  const rowShapes =
+    hasRowPermissionRules && context.rowRuleShapes && Object.hasOwn(context.rowRuleShapes, resource)
+      ? context.rowRuleShapes[resource]
+      : undefined;
+  if (hasRowPermissionRules && rowShapes === undefined)
     throw new ReflectionRefusal(
       'row_permission_rules',
       path,
-      `\`${resource}\` carries per-row \`permissionRules\`, which cannot be reflected statically`,
+      `\`${resource}\` carries per-row \`permissionRules\`; pass \`rowRuleShapes['${resource}']\` to reflect it`,
     );
 
   const tableKey = permixId(permix);
@@ -195,18 +291,68 @@ const reflectNamedAction = <R extends string>(
     const actions = context.schemaMap.permissions[resource]?.actions;
     const schemaRule = actions ? (own(actions, action) ?? null) : null;
     const additionalRuleMaps = additionalRuleMapsFor(resource, context.additionalRuleSources);
-    const additionalRules = validatedAdditionalRulesFor(
+    const pinnedShape = context.pinnedRowShapes.get(at.hopPath);
+    const reportAdditionalInvalid = context.onInvalidStoredRule
+      ? (rule: ActionRule, error: Error) =>
+          reportInvalidStoredRule(context, {
+            resource,
+            action,
+            source: 'additionalRule',
+            rule,
+            error,
+          })
+      : undefined;
+    const rawAdditionalRules = validatedAdditionalRulesFor(
       context.schemaMap,
       resource,
       action,
       additionalRuleMaps,
+      pinnedShape,
+      reportAdditionalInvalid,
     );
+    // When unpinned on a resource with rowRuleShapes, also verify each additionalRule does not
+    // cycle with any row shape (matching evaluate.ts, which validates additionalRules alongside
+    // record.permissionRules before delegating).
+    const additionalRules =
+      pinnedShape === undefined && rowShapes?.length
+        ? rawAdditionalRules.filter((rule) => {
+            for (const shape of rowShapes) {
+              const error = storedActionRuleError(
+                context.schemaMap,
+                resource,
+                action,
+                rule,
+                shape,
+                additionalRuleMaps,
+              );
+              if (!error) continue;
+              if (reportAdditionalInvalid) {
+                reportAdditionalInvalid(rule, error);
+                return false;
+              }
+              throw error;
+            }
+            return true;
+          })
+        : rawAdditionalRules;
+    const rowRuleArms = rowShapes?.length
+      ? reflectRowRulesForAction(
+          context,
+          permix,
+          resource,
+          action,
+          rowShapes,
+          additionalRuleMaps,
+          at,
+        )
+      : [];
     const entitlements = entitlementsForAction(context.schemaMap, permix, resource, action);
 
     return orCondition([
       directCondition,
       reflectRule(context, permix, resource, schemaRule, at),
       ...additionalRules.map((rule) => reflectRule(context, permix, resource, rule, at)),
+      ...rowRuleArms,
       ...entitlements.map((entitlement) =>
         reflectEntitlement(context, entitlement, resource, action, at),
       ),

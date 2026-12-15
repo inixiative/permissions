@@ -2,9 +2,10 @@
 
 Breaking, with no compatibility path (no users). Requires `@inixiative/json-rules` `^4.10.0`.
 
-- **`makeRebacAdmittedRecords(schemaMap, { additionalRules? })`**: reflects an action (or inline
-  `ActionRule`) for one `permix` and resource into an exact `json-rules` `Condition` matching
-  `makeRebacCheck` on every hydrated record — ready for `toPrisma` or `toWhereSql`.
+- **`makeRebacAdmittedRecords(schemaMap, { additionalRules?, onInvalidStoredRule? })`**: reflects
+  an action (or inline `ActionRule`) for one `permix` and resource into an exact `json-rules`
+  `Condition` matching `makeRebacCheck` on every hydrated record — ready for `toPrisma` or
+  `toWhereSql`.
   - Handles direct grants (`String`, `Int`, safe `BigInt`, and enum primary keys; colon-safe ID
     storage), superadmin, polymorphic `{ rel, action }` hops (no `kinds` filter, matching `evaluate`),
     polymorphic entitlement `anchor.path` hops (with `kinds` filter, matching `anchorRowReachedFrom`),
@@ -12,6 +13,14 @@ Breaking, with no compatibility path (no users). Requires `@inixiative/json-rule
     enforcing `down` boundaries identically across `check` and `admittedRecords`), supplied
     `bridgeData` rows and supplied list arms, exact-string stamping (`caseInsensitive: false`,
     `fuzzy: false`), same-row entitlement owner loop cutoffs, and declarative `additionalRules`.
+  - Optional **`subject.rowRuleShapes`**: callers can pass the distinct stored `permissionRules`
+    values for any `permissionRules`-bearing resource (or `[]` if none exist) to reflect each shape
+    once behind a `{ field: 'permissionRules', operator: 'equals', value: shape }` guard (with
+    per-hop shape pinning to avoid spurious cross-row cycles). Omitting `rowRuleShapes` still fails
+    closed with `ReflectionRefusal('row_permission_rules')`.
+  - Optional **`onInvalidStoredRule`**: quarantines invalid stored rules in `rowRuleShapes` or
+    `additionalRules` (treating each as `false` and reporting `{ resource, action, source, rule, error }`)
+    instead of failing a global list query.
   - Fail-closed: throws exported `ReflectionRefusal` (`code`: `opaque_permix`, `callback_grant`,
     `row_permission_rules`, `cross_source_bridge`, `cycle`, `unsupported_condition`) whenever the
     exact admitted record set cannot be represented statically.

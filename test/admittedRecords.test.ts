@@ -10,8 +10,10 @@ import {
   toPrisma,
 } from '@inixiative/json-rules';
 import {
+  type ActionRule,
   type AdditionalRules,
   createPermissions,
+  type InvalidStoredRule,
   makeKindRules,
   makeRebacAdmittedRecords,
   makeRebacCheck,
@@ -113,6 +115,8 @@ const dbMap: FieldMap = {
       fields: {
         id: strCol,
         name: strCol,
+        spaceId: optStr,
+        space: relToOne('Space', 'spaceId'),
         permissionRules: jsonCol,
       },
     },
@@ -302,7 +306,11 @@ const schemaMap: SchemaMap = {
     },
     'db:Contact': {
       actions: {
+        operate: false,
         read: false,
+        both: { all: ['partA', 'partB'] },
+        partA: false,
+        partB: false,
       },
     },
     'ext:Ticket': {
@@ -324,6 +332,7 @@ const assertParity = (
   options: {
     bridgeData?: Record<string, Row[]>;
     additionalRules?: AdditionalRules;
+    rowRuleShapes?: Partial<Record<string, readonly Record<string, ActionRule>[]>>;
     compilePrisma?: boolean;
   } = {},
 ): Condition => {
@@ -333,6 +342,7 @@ const assertParity = (
       resource,
       ...(options.bridgeData ? { bridgeData: options.bridgeData } : {}),
       ...(options.additionalRules ? { additionalRules: options.additionalRules } : {}),
+      ...(options.rowRuleShapes ? { rowRuleShapes: options.rowRuleShapes } : {}),
     },
     actionOrRule,
   );
@@ -1072,5 +1082,344 @@ describe('makeRebacAdmittedRecords', () => {
     for (let i = 1; i <= 6; i++) node = { id: `n${i}`, leftId: node.id, left: node };
     expect(checkRule(condition, node)).toBe(true);
     expect(checkRule(condition, { id: 'orphan' })).not.toBe(true);
+  });
+
+  test('rowRuleShapes reflects per-row permissionRules cleanly, pins shapes across delegations, and compiles to Prisma', async () => {
+    const p = createPermissions();
+    await p.setup({ resource: 'db:Space', id: 's-open', actions: { read: true } });
+    const bridgeData = { 'actor:User': [{ id: 'u1', role: 'partner' }] };
+
+    // Empty rowRuleShapes reflects schema-only without refusing.
+    expect(
+      admitted(
+        p,
+        { resource: 'db:Contact', bridgeData, rowRuleShapes: { 'db:Contact': [] } },
+        'read',
+      ),
+    ).toBe(false);
+
+    // Distinct shapes: public, actor-attribute, relation walk, and cross-action delegation.
+    const shapePublic: Record<string, ActionRule> = { read: { all: [] } };
+    const shapePartner: Record<string, ActionRule> = {
+      read: { rule: { field: 'actor:User.role', operator: Operator.equals, value: 'partner' } },
+    };
+    const shapeViaSpace: Record<string, ActionRule> = {
+      read: { rel: 'space', action: 'read' },
+    };
+    const shapeDelegateRead: Record<string, ActionRule> = { read: 'operate' };
+    const shapeDelegateOperate: Record<string, ActionRule> = { operate: 'read' };
+    const shapes = [
+      shapePublic,
+      shapePartner,
+      shapeViaSpace,
+      shapeDelegateRead,
+      shapeDelegateOperate,
+    ];
+
+    const rows: Row[] = [
+      { id: 'c1', name: 'Public', permissionRules: shapePublic },
+      { id: 'c2', name: 'Partner', permissionRules: shapePartner },
+      {
+        id: 'c3',
+        name: 'ViaSpaceMatch',
+        spaceId: 's-open',
+        space: { id: 's-open', ownerId: 'other' },
+        permissionRules: shapeViaSpace,
+      },
+      {
+        id: 'c4',
+        name: 'ViaSpaceMiss',
+        spaceId: 's-closed',
+        space: { id: 's-closed', ownerId: 'other' },
+        permissionRules: shapeViaSpace,
+      },
+      // Cross-shape non-cycle: row c5 has read->operate, row c6 has operate->read; neither is a cycle!
+      { id: 'c5', name: 'ReadToOperate', permissionRules: shapeDelegateRead },
+      { id: 'c6', name: 'OperateToRead', permissionRules: shapeDelegateOperate },
+      { id: 'c7', name: 'None', permissionRules: null },
+    ];
+
+    const condition = assertParity(p, 'db:Contact', 'read', rows, {
+      bridgeData,
+      rowRuleShapes: { 'db:Contact': shapes },
+    });
+    expect(checkRule(condition, rows[0] as Row)).toBe(true);
+    expect(checkRule(condition, rows[1] as Row)).toBe(true);
+    expect(checkRule(condition, rows[2] as Row)).toBe(true);
+    expect(checkRule(condition, rows[3] as Row)).not.toBe(true);
+    expect(checkRule(condition, rows[4] as Row)).not.toBe(true);
+    expect(checkRule(condition, rows[5] as Row)).not.toBe(true);
+    expect(checkRule(condition, rows[6] as Row)).not.toBe(true);
+
+    // Conjunction `both: { all: ['partA', 'partB'] }` cannot mix two distinct rows' shapes.
+    const shapeA: Record<string, ActionRule> = { partA: true };
+    const shapeB: Record<string, ActionRule> = { partB: true };
+    const shapeAB: Record<string, ActionRule> = { partA: true, partB: true };
+    const conjRows: Row[] = [
+      { id: 'j1', name: 'OnlyA', permissionRules: shapeA },
+      { id: 'j2', name: 'OnlyB', permissionRules: shapeB },
+      { id: 'j3', name: 'Both', permissionRules: shapeAB },
+    ];
+    const conjCondition = assertParity(p, 'db:Contact', 'both', conjRows, {
+      rowRuleShapes: { 'db:Contact': [shapeA, shapeB, shapeAB] },
+    });
+    expect(checkRule(conjCondition, conjRows[0] as Row)).not.toBe(true);
+    expect(checkRule(conjCondition, conjRows[1] as Row)).not.toBe(true);
+    expect(checkRule(conjCondition, conjRows[2] as Row)).toBe(true);
+
+    // Malformed, non-JSON, getter, Symbol, or custom-Array rowRuleShapes throw TypeError eagerly.
+    expect(() =>
+      admitted(
+        p,
+        { resource: 'db:Contact', rowRuleShapes: { 'db:Contact': 'bad' as never } },
+        'read',
+      ),
+    ).toThrow(TypeError);
+    expect(() =>
+      admitted(
+        p,
+        {
+          resource: 'db:Contact',
+          rowRuleShapes: { 'db:Contact': [{ read: true, extra: undefined as never }] },
+        },
+        'read',
+      ),
+    ).toThrow(TypeError);
+    expect(() =>
+      admitted(
+        p,
+        {
+          resource: 'db:Contact',
+          rowRuleShapes: {
+            'db:Contact': [
+              { read: { rule: { field: 'name', operator: Operator.matches, value: /^a/ } } },
+            ],
+          },
+        },
+        'read',
+      ),
+    ).toThrow(TypeError);
+    const evilShapes: Record<string, ActionRule>[] = [{ read: false }];
+    Object.defineProperty(evilShapes, 'map', { enumerable: false, value: () => [true] });
+    expect(() =>
+      admitted(p, { resource: 'db:Contact', rowRuleShapes: { 'db:Contact': evilShapes } }, 'read'),
+    ).toThrow(TypeError);
+    const nestedGetterShape: Record<string, unknown> = { read: {} };
+    let getterReads = 0;
+    Object.defineProperty(nestedGetterShape.read as object, 'rule', {
+      enumerable: true,
+      get: () =>
+        ++getterReads > 2 ? true : { field: 'name', operator: Operator.equals, value: 'ok' },
+    });
+    expect(() =>
+      admitted(
+        p,
+        {
+          resource: 'db:Contact',
+          rowRuleShapes: { 'db:Contact': [nestedGetterShape as Record<string, ActionRule>] },
+        },
+        'read',
+      ),
+    ).toThrow(TypeError);
+
+    // Caller mutating `shape` after reflection does not mutate the returned guard condition.
+    const mutableShape: Record<string, ActionRule> = { read: { all: [] } };
+    const snapshotted = admitted(
+      p,
+      { resource: 'db:Contact', rowRuleShapes: { 'db:Contact': [mutableShape] } },
+      'read',
+    );
+    mutableShape.read = false;
+    expect(
+      checkRule(snapshotted, { id: 'c1', name: 'A', permissionRules: { read: { all: [] } } }),
+    ).toBe(true);
+  });
+
+  test('rowRuleShapes works through relation hops, list arms, additionalRules cycle checks, and dedupes quarantine callbacks', async () => {
+    const hopMap: SchemaMap = {
+      fieldMaps: {
+        db: {
+          models: {
+            Owner: {
+              fields: {
+                id: strCol,
+                primaryContactId: optStr,
+                primaryContact: relToOne('Contact', 'primaryContactId'),
+                contacts: relToMany('Contact', []),
+              },
+            },
+            Contact: {
+              fields: {
+                id: strCol,
+                ownerId: optStr,
+                name: strCol,
+                permissionRules: jsonCol,
+                owner: relToOne('Owner', 'ownerId'),
+              },
+            },
+          },
+        },
+      },
+      permissions: {
+        'db:Owner': {
+          actions: {
+            readViaPrimary: { rel: 'primaryContact', action: 'read' },
+            readViaList: { rel: 'contacts', arrayOperator: ArrayOperator.any, condition: 'read' },
+          },
+        },
+        'db:Contact': {
+          actions: {
+            read: false,
+            operate: false,
+          },
+        },
+      },
+    };
+    const hopCheck = makeRebacCheck(hopMap);
+    const hopAdmitted = makeRebacAdmittedRecords(hopMap);
+    const p = createPermissions();
+    const openShape: Record<string, ActionRule> = { read: { all: [] } };
+    const ownerRows: Row[] = [
+      {
+        id: 'o1',
+        primaryContactId: 'c1',
+        primaryContact: { id: 'c1', ownerId: 'o1', name: 'A', permissionRules: openShape },
+        contacts: [{ id: 'c1', ownerId: 'o1', name: 'A', permissionRules: openShape }],
+      },
+      {
+        id: 'o2',
+        primaryContactId: 'c2',
+        primaryContact: { id: 'c2', ownerId: 'o2', name: 'B', permissionRules: null },
+        contacts: [{ id: 'c2', ownerId: 'o2', name: 'B', permissionRules: null }],
+      },
+    ];
+    for (const action of ['readViaPrimary', 'readViaList'] as const) {
+      const cond = hopAdmitted(
+        p,
+        { resource: 'db:Owner', rowRuleShapes: { 'db:Contact': [openShape] } },
+        action,
+      );
+      expect(toPrisma(cond, { map: hopMap.fieldMaps.db, model: 'Owner' })).toBeDefined();
+      for (const row of ownerRows) {
+        expect(checkRule(cond, row) === true).toBe(
+          hopCheck(p, { resource: 'db:Owner', record: row }, action),
+        );
+      }
+    }
+
+    // additionalRules x rowRuleShapes cycle with grants === 'all' on target action:
+    // throws by default (no fail-open), quarantines cleanly when onInvalidStoredRule is set.
+    const withOperateAll = createPermissions();
+    await withOperateAll.setup({ resource: 'db:Contact', actions: { operate: true } });
+    const cyclicRowShape: Record<string, ActionRule> = { operate: 'read' };
+    const cyclicAdditional: AdditionalRules = { 'db:Contact': { read: 'operate' } };
+    expect(() =>
+      hopAdmitted(
+        withOperateAll,
+        {
+          resource: 'db:Contact',
+          additionalRules: cyclicAdditional,
+          rowRuleShapes: { 'db:Contact': [cyclicRowShape] },
+        },
+        'read',
+      ),
+    ).toThrow('stored outside the map');
+
+    const quarantined: InvalidStoredRule[] = [];
+    const forgivingHop = makeRebacAdmittedRecords(hopMap, {
+      onInvalidStoredRule: (info) => quarantined.push(info),
+    });
+    expect(
+      forgivingHop(
+        withOperateAll,
+        {
+          resource: 'db:Contact',
+          additionalRules: cyclicAdditional,
+          rowRuleShapes: { 'db:Contact': [cyclicRowShape] },
+        },
+        'read',
+      ),
+    ).toBe(false);
+    expect(quarantined).toHaveLength(1);
+    expect(quarantined[0]?.source).toBe('additionalRule');
+
+    // Dedupe onInvalidStoredRule when multiple delegating shapes reach the same bad additionalRule.
+    const deduped: InvalidStoredRule[] = [];
+    const deduping = makeRebacAdmittedRecords(hopMap, {
+      onInvalidStoredRule: (info) => deduped.push(info),
+    });
+    deduping(
+      p,
+      {
+        resource: 'db:Contact',
+        additionalRules: {
+          'db:Contact': {
+            operate: { rule: { field: 'missingField', operator: Operator.equals, value: 'x' } },
+          },
+        },
+        rowRuleShapes: {
+          'db:Contact': [
+            { read: 'operate' },
+            { read: 'operate', extra: false },
+            { read: { any: ['operate'] } },
+          ],
+        },
+      },
+      'read',
+    );
+    expect(deduped).toHaveLength(1);
+  });
+
+  test('onInvalidStoredRule quarantines poisoned rowRuleShapes and additionalRules without failing valid arms', () => {
+    const p = createPermissions();
+    const validShape: Record<string, ActionRule> = { read: { all: [] } };
+    const poisonedNegated: Record<string, ActionRule> = {
+      read: { rule: { field: 'name', operator: Operator.notEquals, value: 'x' } },
+    };
+    const poisonedDroppedColumn: Record<string, ActionRule> = {
+      read: { rule: { field: 'deletedColumn', operator: Operator.equals, value: 'x' } },
+    };
+    const poisonedCycle: Record<string, ActionRule> = { read: 'operate', operate: 'read' };
+
+    // Default (no onInvalidStoredRule) throws, matching makeRebacCheck.
+    expect(() =>
+      admitted(
+        p,
+        { resource: 'db:Contact', rowRuleShapes: { 'db:Contact': [validShape, poisonedNegated] } },
+        'read',
+      ),
+    ).toThrow('stored outside the map');
+
+    // With onInvalidStoredRule, poisoned shapes and additional rules are quarantined while valid ones stay active.
+    const quarantined: InvalidStoredRule[] = [];
+    const forgiving = makeRebacAdmittedRecords(schemaMap, {
+      onInvalidStoredRule: (info) => quarantined.push(info),
+    });
+    const condition = forgiving(
+      p,
+      {
+        resource: 'db:Contact',
+        additionalRules: {
+          'db:Contact': {
+            read: { rule: { field: 'ghostField', operator: Operator.equals, value: 'y' } },
+          },
+        },
+        rowRuleShapes: {
+          'db:Contact': [validShape, poisonedNegated, poisonedDroppedColumn, poisonedCycle],
+        },
+      },
+      'read',
+    );
+    expect(quarantined).toHaveLength(4);
+    expect(quarantined.map((entry) => entry.source)).toEqual([
+      'additionalRule',
+      'rowRule',
+      'rowRule',
+      'rowRule',
+    ]);
+    expect(checkRule(condition, { id: 'c1', name: 'A', permissionRules: validShape })).toBe(true);
+    expect(
+      checkRule(condition, { id: 'c2', name: 'A', permissionRules: poisonedNegated }),
+    ).not.toBe(true);
   });
 });

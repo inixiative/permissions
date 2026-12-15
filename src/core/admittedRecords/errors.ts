@@ -1,3 +1,5 @@
+import type { ActionRule } from '../types';
+
 /**
  * Why `makeRebacAdmittedRecords` refused to reflect an action into a static `Condition`:
  * - `opaque_permix`: the `PermixLike` was not created by `createPermissions`, so its grants cannot be inspected.
@@ -14,6 +16,15 @@ export type ReflectionRefusalCode =
   | 'cross_source_bridge'
   | 'cycle'
   | 'unsupported_condition';
+
+/** Details reported to `onInvalidStoredRule` when a stored rule is quarantined during reflection. */
+export type InvalidStoredRule = {
+  resource: string;
+  action: string;
+  source: 'rowRule' | 'additionalRule';
+  rule: ActionRule;
+  error: Error;
+};
 
 /**
  * Thrown by `makeRebacAdmittedRecords` when an action's exact admitted record set cannot be

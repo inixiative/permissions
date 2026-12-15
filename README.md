@@ -221,20 +221,46 @@ To push an actor's authorization filter down into a database query instead of hy
 reflect the action into a `json-rules` `Condition` and hand it to `toPrisma` or `toWhereSql`:
 
 ```ts
-const admittedRecords = makeRebacAdmittedRecords(schemaMap);
+const admittedRecords = makeRebacAdmittedRecords(schemaMap, {
+  onInvalidStoredRule: ({ resource, action, source, error }) => {
+    logger.warn({ resource, action, source, err: error }, 'Quarantined invalid stored rule');
+  },
+});
 const condition = admittedRecords(
   permix,
-  { resource: 'db:Document', bridgeData, additionalRules },
+  {
+    resource: 'db:Contact',
+    bridgeData,
+    additionalRules, // optional guarded tenantPermissionRules
+    rowRuleShapes: { 'db:Contact': distinctContactPermissionRules }, // optional; omit to fail closed
+  },
   'read',
 );
-const { where } = toPrisma(condition, { map: dbFieldMap, model: 'Document' });
+const { where } = toPrisma(condition, { map: dbFieldMap, model: 'Contact' });
 ```
 
-The reflected condition is exact: on every hydrated row of `subject.resource`, `check(condition, row)`
-matches `makeRebacCheck(schemaMap)(permix, { ...subject, record: row }, actionOrRule)`. When an
-exact static condition cannot be constructed — a resource carrying per-row `permissionRules`, a
-callback grant, a cross-source joined bridge, a recursive relation cycle, or an opaque `PermixLike`
-— it fails closed by throwing `ReflectionRefusal` with a typed `code` and `path`.
+The reflected condition is exact: on every hydrated record of `subject.resource`, `check(condition, record)`
+matches `makeRebacCheck(schemaMap)(permix, { ...subject, record }, actionOrRule)`.
+
+- **Per-row `permissionRules` (`rowRuleShapes`):** By default, reflecting a resource whose field map
+  carries a `permissionRules` column fails closed (`ReflectionRefusal('row_permission_rules')`).
+  When the caller supplies the distinct non-null `permissionRules` values present in that table via
+  `subject.rowRuleShapes[resource]` (or `[]` when none exist), each distinct shape is reflected once
+  and guarded by `{ field: 'permissionRules', operator: 'equals', value: shape }` — compiling
+  cleanly through `toPrisma` (an optional DB Hash index on the JSONB column lets Postgres serve the
+  guard directly; the library itself stays DB-free). Note: `toWhereSql` does not compile whole-Json
+  object equality; use `toPrisma` for `rowRuleShapes`.
+- **Quarantine (`onInvalidStoredRule`):** By default, a stored rule in `rowRuleShapes` or
+  `additionalRules` that fails `validateActionRule` throws (matching `makeRebacCheck`). Passing
+  `onInvalidStoredRule` quarantines that single invalid rule (treating it as `false`, fail-closed)
+  and reports it at most once per reflection call so one stale rule never fails a global list query.
+  Note that quarantine is intentionally more forgiving than `makeRebacCheck` (which throws on an
+  invalid stored rule on that record), while valid-but-unreflectable rules (such as a recursive
+  relation cycle) still throw `ReflectionRefusal` rather than silently under-admitting valid rows.
+- **Fail-closed refusals:** When an exact static condition cannot be constructed — an omitted
+  `rowRuleShapes` on a `permissionRules`-bearing resource, a callback grant, a cross-source joined
+  bridge, a recursive relation cycle, or an opaque `PermixLike` — it throws `ReflectionRefusal` with
+  a typed `code` and `path`.
 
 ## Crossing a list: some item passes
 
