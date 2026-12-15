@@ -128,15 +128,17 @@ export const additionalRuleMapsFor = (
   return maps;
 };
 
-/** Return the validation error for one stored or additional rule, or null when accepted. */
-export const storedActionRuleError = (
+/** Validate one stored or additional rule against the schema map: report to `onInvalid` when
+ *  provided (returning `false`), or throw when omitted. Returns `true` when accepted. */
+export const assertOrReportStoredActionRule = (
   schemaMap: ResolvedSchemaMap,
   resource: string,
   action: string,
   rule: ActionRule,
   rowRules: Record<string, ActionRule> | null | undefined,
   additionalRuleMaps: readonly Record<string, ActionRule>[],
-): Error | null => {
+  onInvalid?: (error: Error) => void,
+): boolean => {
   const [problem] = validateActionRule(rule, {
     schemaMap,
     resource,
@@ -144,31 +146,15 @@ export const storedActionRuleError = (
     rowRules,
     additionalRules: additionalRuleMaps,
   }).errors;
-  return problem
-    ? new Error(
-        `a rule for \`${resource}.${action}\` stored outside the map is refused: \`${problem.path}\`: ${problem.message}`,
-      )
-    : null;
-};
-
-/** Validate one stored or additional rule against the schema map and throw if refused. */
-export const assertStoredActionRule = (
-  schemaMap: ResolvedSchemaMap,
-  resource: string,
-  action: string,
-  rule: ActionRule,
-  rowRules: Record<string, ActionRule> | null | undefined,
-  additionalRuleMaps: readonly Record<string, ActionRule>[],
-): void => {
-  const error = storedActionRuleError(
-    schemaMap,
-    resource,
-    action,
-    rule,
-    rowRules,
-    additionalRuleMaps,
+  if (!problem) return true;
+  const error = new Error(
+    `a rule for \`${resource}.${action}\` stored outside the map is refused: \`${problem.path}\`: ${problem.message}`,
   );
-  if (error) throw error;
+  if (onInvalid) {
+    onInvalid(error);
+    return false;
+  }
+  throw error;
 };
 
 /** Extract and validate every additional rule for `(resource, action)` across the given maps. */
@@ -183,18 +169,14 @@ export const validatedAdditionalRulesFor = (
   additionalRuleMaps.flatMap((rules) => {
     const rule = own(rules, action);
     if (rule === undefined) return [];
-    const error = storedActionRuleError(
+    const valid = assertOrReportStoredActionRule(
       schemaMap,
       resource,
       action,
       rule,
       rowRules,
       additionalRuleMaps,
+      onInvalid ? (error) => onInvalid(rule, error) : undefined,
     );
-    if (!error) return [rule];
-    if (onInvalid) {
-      onInvalid(rule, error);
-      return [];
-    }
-    throw error;
+    return valid ? [rule] : [];
   });

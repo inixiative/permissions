@@ -12,7 +12,7 @@ import {
 } from '@inixiative/json-rules';
 import {
   additionalRuleMapsFor,
-  storedActionRuleError,
+  assertOrReportStoredActionRule,
   validatedAdditionalRulesFor,
 } from '../additionalRules';
 import { anchorPathRelations } from '../anchorPath';
@@ -122,21 +122,19 @@ const reflectRowRuleShape = <R extends string>(
 ): Condition => {
   const rule = own(shape, action);
   if (rule === undefined) return false;
-  const error = storedActionRuleError(
+  const valid = assertOrReportStoredActionRule(
     context.schemaMap,
     resource,
     action,
     rule,
     shape,
     additionalRuleMaps,
+    context.onInvalidStoredRule
+      ? (error) =>
+          reportInvalidStoredRule(context, { resource, action, source: 'rowRule', rule, error })
+      : undefined,
   );
-  if (error) {
-    if (context.onInvalidStoredRule) {
-      reportInvalidStoredRule(context, { resource, action, source: 'rowRule', rule, error });
-      return false;
-    }
-    throw error;
-  }
+  if (!valid) return false;
   const residual = reflectRule(context, permix, resource, rule, at);
   if (residual === false) return false;
   if (!emitGuard) return residual;
@@ -338,25 +336,21 @@ const reflectNamedAction = <R extends string>(
     // record.permissionRules before delegating).
     const additionalRules =
       pinnedShape === undefined && rowShapes?.length
-        ? rawAdditionalRules.filter((rule) => {
-            for (const shape of rowShapes) {
-              const error = storedActionRuleError(
+        ? rawAdditionalRules.filter((rule) =>
+            rowShapes.every((shape) =>
+              assertOrReportStoredActionRule(
                 context.schemaMap,
                 resource,
                 action,
                 rule,
                 shape,
                 additionalRuleMaps,
-              );
-              if (!error) continue;
-              if (reportAdditionalInvalid) {
-                reportAdditionalInvalid(rule, error);
-                return false;
-              }
-              throw error;
-            }
-            return true;
-          })
+                reportAdditionalInvalid
+                  ? (error) => reportAdditionalInvalid(rule, error)
+                  : undefined,
+              ),
+            ),
+          )
         : rawAdditionalRules;
     const rowRuleArms = rowShapes?.length
       ? reflectRowRulesForAction(
