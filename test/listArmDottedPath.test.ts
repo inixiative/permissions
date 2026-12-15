@@ -315,7 +315,8 @@ describe('dotted ListCheck.rel prefixes across all rails', () => {
       'read',
     );
     expect(checkRule(fvCond, fileVersion)).toBe(true);
-    expect(toPrisma(fvCond, { map: dbFieldMap, model: 'FileVersion' })).toBeDefined();
+    const fvPlan = toPrisma(fvCond, { map: dbFieldMap, model: 'FileVersion' });
+    expect(JSON.stringify(fvPlan)).toContain('"artifactEffectivePermissions":{"some"');
 
     const commentCond = admittedRecords(
       makePermix('u-1'),
@@ -323,7 +324,10 @@ describe('dotted ListCheck.rel prefixes across all rails', () => {
       'read',
     );
     expect(checkRule(commentCond, comment)).toBe(true);
-    expect(toPrisma(commentCond, { map: dbFieldMap, model: 'Comment' })).toBeDefined();
+    const commentPlan = toPrisma(commentCond, { map: dbFieldMap, model: 'Comment' });
+    expect(JSON.stringify(commentPlan)).toContain(
+      '"fileVersion":{"artifact":{"artifactEffectivePermissions":{"some"',
+    );
 
     // admittedActors reflects both the direct Comment grant and the grantee User grant
     const actors = admittedActors({ resource: 'db:Comment', record: comment, bridgeData }, 'read');
@@ -372,5 +376,24 @@ describe('dotted ListCheck.rel prefixes across all rails', () => {
     });
     expect(badPrefix.ok).toBe(false);
     expect(badPrefix.errors).toContainEqual(expect.objectContaining({ code: 'relation' }));
+
+    // Undeclared list after a valid to-one prefix is refused with code: 'down'
+    const undeclaredList = validateSchemaMap({
+      ...schemaMap,
+      permissions: {
+        ...schemaMap.permissions,
+        'db:FileVersion': {
+          actions: {
+            read: {
+              rel: 'artifact.undeclaredList',
+              arrayOperator: 'any',
+              condition: { rule: { field: 'id', operator: Operator.exists } },
+            },
+          },
+        },
+      },
+    });
+    expect(undeclaredList.ok).toBe(false);
+    expect(undeclaredList.errors).toContainEqual(expect.objectContaining({ code: 'down' }));
   });
 });

@@ -55,7 +55,6 @@ export type PositionUnderListItem = {
 
 /** Walked non-supplied `ListCheck.rel` (optional to-one prefix + declared list field + item position). */
 export type WalkedListPath = {
-  hostResource: string;
   toOnePrefix: readonly string[];
   listField: string;
   listRelation: ListRelation;
@@ -269,7 +268,7 @@ export const walkListPath = (
     listRelation,
     prefix: [],
   };
-  return { hostResource, toOnePrefix, listField, listRelation, under };
+  return { toOnePrefix, listField, listRelation, under };
 };
 
 /** The lenses at an item of `resource.rel` (`list` or `toOne.path.list`), or null when invalid or undeclared. */
@@ -390,28 +389,6 @@ const codesForRuleNotFittingField = new Set(['operator_kind_mismatch', 'value_no
 export const issueRefusesTheRead = (issue: ValidationIssue): boolean =>
   !codesForRuleNotFittingField.has(issue.code);
 
-const formatLensMiss = (
-  schemaMap: ResolvedSchemaMap,
-  at: LensesAtRow,
-  lens: LensNarrowing,
-  rawPath: string,
-  path: string,
-  mode: 'rule' | 'where',
-): ValidationIssue => {
-  const head = pathSegments(rawPath)[0] ?? '';
-  const { mapName: prefix } = parseEndpointKey(head, '');
-  if (isSuppliedMap(schemaMap, prefix))
-    return {
-      path,
-      code: 'lens',
-      message:
-        mode === 'where'
-          ? `\`${rawPath}\`: a \`where\` reads the record alone; supplied rows are not on it`
-          : whyPathLeavesSuppliedRows(schemaMap, at.resource, rawPath),
-    };
-  return { path, ...whyPathLeavesLens(schemaMap, at, rawPath, walkLensPath(lens, rawPath)) };
-};
-
 /** Every path a condition reads at `at` outside the lens, and every operator or enum value that does not fit its field. */
 export const issuesForReadsOutsideLens = (
   schemaMap: ResolvedSchemaMap,
@@ -422,12 +399,25 @@ export const issuesForReadsOutsideLens = (
 ): ValidationIssue[] => {
   const lens = supplied ? at.rule : at.lens;
   if (!lens) return [];
-  const mode = supplied ? 'rule' : 'where';
   return validateRuleInLens(condition, lens).errors.flatMap((issue) => {
     if (codesForRuleNotFittingField.has(issue.code))
       return [{ path, code: issue.code, message: issue.message }];
     if (!codesForPathOutsideLens.has(issue.code)) return [];
-    return [formatLensMiss(schemaMap, at, lens, issue.path, path, mode)];
+    const head = pathSegments(issue.path)[0] ?? '';
+    const { mapName: prefix } = parseEndpointKey(head, '');
+    if (isSuppliedMap(schemaMap, prefix))
+      return [
+        {
+          path,
+          code: 'lens',
+          message: supplied
+            ? whyPathLeavesSuppliedRows(schemaMap, at.resource, issue.path)
+            : `\`${issue.path}\`: a \`where\` reads the record alone; supplied rows are not on it`,
+        },
+      ];
+    return [
+      { path, ...whyPathLeavesLens(schemaMap, at, issue.path, walkLensPath(lens, issue.path)) },
+    ];
   });
 };
 

@@ -62,10 +62,7 @@ export const walkRelationPath = (
   if (missed.length) return { issues: missed };
   return {
     landed: from.under
-      ? lensesAtRow(schemaMap, current, {
-          ...from.under,
-          prefix: [...from.under.prefix, ...run],
-        })
+      ? lensesAtRow(schemaMap, current, { ...from.under, prefix: [...from.under.prefix, ...run] })
       : lensesAtRow(schemaMap, current),
   };
 };

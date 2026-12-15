@@ -1441,7 +1441,7 @@ describe('makeRebacAdmittedActors', () => {
     ).toThrow(ReflectionRefusal);
   });
 
-  test('dotted ListCheck.rel folds item conditions cleanly in admittedActors', () => {
+  test('ListCheck folds item conditions cleanly in admittedActors', () => {
     const space = { id: 's1', organizationId: 'o1', organization: { id: 'o1', slug: 'acme' } };
     const matchingGrant = {
       id: 'g1',
