@@ -26,7 +26,6 @@ import {
   walkListPath,
   whyEntitlementWhereLeavesLens,
   whyRelationPathCannotBeWalked,
-  withoutOuterScope,
 } from '../lens';
 import { grantsOf } from '../permix';
 import { reflectCondition } from '../reflectCondition';
@@ -359,7 +358,6 @@ const reflectNamedAction = <R extends string>(
             return true;
           })
         : rawAdditionalRules;
-    const actionAt: Position = at.under?.outer ? { ...at, under: withoutOuterScope(at.under) } : at;
     const rowRuleArms = rowShapes?.length
       ? reflectRowRulesForAction(
           context,
@@ -368,18 +366,18 @@ const reflectNamedAction = <R extends string>(
           action,
           rowShapes,
           additionalRuleMaps,
-          actionAt,
+          at,
         )
       : [];
     const entitlements = entitlementsForAction(context.schemaMap, permix, resource, action);
 
     return orCondition([
       directCondition,
-      reflectRule(context, permix, resource, schemaRule, actionAt),
-      ...additionalRules.map((rule) => reflectRule(context, permix, resource, rule, actionAt)),
+      reflectRule(context, permix, resource, schemaRule, at),
+      ...additionalRules.map((rule) => reflectRule(context, permix, resource, rule, at)),
       ...rowRuleArms,
       ...entitlements.map((entitlement) =>
-        reflectEntitlement(context, entitlement, resource, action, actionAt),
+        reflectEntitlement(context, entitlement, resource, action, at),
       ),
     ]);
   } finally {
@@ -436,7 +434,7 @@ export const reflectRule = <R extends string>(
       return false;
     const segments = rule.rel.split('.');
     let currentResource: R = resource;
-    let currentUnder = at.under ? withoutOuterScope(at.under) : undefined;
+    let currentUnder = at.under;
     for (const segment of segments) {
       const hop = bridgeHop(bridgesWalkedFromRecords(context.schemaMap), currentResource, segment);
       if (hop) {
