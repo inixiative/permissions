@@ -8,8 +8,8 @@ import { entitlementProblem } from './entitlementProblem';
 import { asOwner } from './identity';
 import { whyEntitlementWhereLeavesLens } from './lens';
 import type { EntitlementEntry } from './permix';
-import { reachableFrom } from './reachableFrom';
 import { resolvedSchemaMap } from './resolvedSchemaMap';
+import { resourceDelegationActions } from './resourceDelegationActions';
 import type { SchemaMap } from './schemaMap';
 import type { AdditionalRules, Anchor, CheckOptions, Entitlement, PermixLike, Row } from './types';
 import { makeWalker } from './walker';
@@ -67,7 +67,7 @@ export const makeCanGrantEntitlement = <R extends string = string>(
     if (actions.every((action) => check(table, subject, action, { above }))) return true;
     const reached = actions.map((action) => ({
       action,
-      implying: reachableFrom(schemaMap, resource, action),
+      delegationActions: resourceDelegationActions(schemaMap, resource, action),
     }));
     const candidates = actions[0]
       ? entitlementsForAction(schemaMap, permix, resource, actions[0])
@@ -79,7 +79,9 @@ export const makeCanGrantEntitlement = <R extends string = string>(
       const backed = (action: string) => backs(owner, subject, action);
       return (
         narrows(held, entry) &&
-        reached.every(({ action, implying }) => lowers(implying) && backed(action))
+        reached.every(
+          ({ action, delegationActions }) => lowers(delegationActions) && backed(action),
+        )
       );
     });
   };

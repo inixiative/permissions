@@ -3,14 +3,14 @@ import { Operator } from '@inixiative/json-rules';
 import {
   createPermissions,
   makeRebacAdmittedRecords,
-  resourcesReachableFrom,
+  relationDelegationResources,
   type SchemaMap,
 } from '../index';
 import { declaringSuppliedBridges, mapOf, mapWith } from './schemaMaps';
 
 const sorted = (resources: ReadonlySet<string>): string[] => [...resources].sort();
 
-describe('resourcesReachableFrom', () => {
+describe('relationDelegationResources', () => {
   const baseMap = mapWith(
     mapOf(
       {
@@ -123,32 +123,34 @@ describe('resourcesReachableFrom', () => {
   );
 
   it('follows same-resource delegations and to-one relation hops for a single action', () => {
-    const projectRead = resourcesReachableFrom(baseMap, 'db:Project', 'read');
+    const projectRead = relationDelegationResources(baseMap, 'db:Project', 'read');
     // Direct `.has(...)` with another resource literal verifies the return type stays `ReadonlySet<string>`.
     expect(projectRead.has('db:Organization')).toBe(true);
     expect(sorted(projectRead)).toEqual(['db:Organization', 'db:Project', 'db:Space', 'db:User']);
     // Narrowing to `delete` omits `db:Space` and `db:User`, which `delete` never touches.
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project', 'delete'))).toEqual([
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project', 'delete'))).toEqual([
       'db:Organization',
       'db:Project',
     ]);
   });
 
   it('walks every declared action on the resource when actionOrRule is omitted', () => {
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project'))).toEqual([
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project'))).toEqual([
       'db:Organization',
       'db:Project',
       'db:Space',
       'db:User',
     ]);
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Organization'))).toEqual(['db:Organization']);
+    expect(sorted(relationDelegationResources(baseMap, 'db:Organization'))).toEqual([
+      'db:Organization',
+    ]);
   });
 
   it('walks declared ListCheck arms and resolves condition hops from the list item model', () => {
     // `artifactPermission` is only traversed as a dotted hop toward `grantee*` — never evaluated
     // for an action itself — while `ArtifactEffectivePermission`, `Space`, `Organization`, and
     // `User` are all evaluated.
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Artifact', 'read'))).toEqual([
+    expect(sorted(relationDelegationResources(baseMap, 'db:Artifact', 'read'))).toEqual([
       'db:Artifact',
       'db:ArtifactEffectivePermission',
       'db:Organization',
@@ -200,7 +202,9 @@ describe('resourcesReachableFrom', () => {
       },
     );
 
-    expect(sorted(resourcesReachableFrom(placementMap, 'db:ArtifactPlacement', 'read'))).toEqual([
+    expect(
+      sorted(relationDelegationResources(placementMap, 'db:ArtifactPlacement', 'read')),
+    ).toEqual([
       'db:ArtifactEffectivePermission',
       'db:ArtifactPlacement',
       'db:Organization',
@@ -211,7 +215,7 @@ describe('resourcesReachableFrom', () => {
   it('follows inline ActionRule objects (composite all/any, rel, and terminal booleans/null)', () => {
     expect(
       sorted(
-        resourcesReachableFrom(baseMap, 'db:Organization', {
+        relationDelegationResources(baseMap, 'db:Organization', {
           all: ['read', { rel: 'nonexistent', action: 'read' }],
         }),
       ),
@@ -219,15 +223,21 @@ describe('resourcesReachableFrom', () => {
 
     expect(
       sorted(
-        resourcesReachableFrom(baseMap, 'db:ProjectIntegration', {
+        relationDelegationResources(baseMap, 'db:ProjectIntegration', {
           all: ['read', { rel: 'project', action: 'delete' }],
         }),
       ),
     ).toEqual(['db:Organization', 'db:Project', 'db:ProjectIntegration', 'db:Space', 'db:User']);
 
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project', true))).toEqual(['db:Project']);
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project', false))).toEqual(['db:Project']);
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project', null))).toEqual(['db:Project']);
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project', true))).toEqual([
+      'db:Project',
+    ]);
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project', false))).toEqual([
+      'db:Project',
+    ]);
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project', null))).toEqual([
+      'db:Project',
+    ]);
   });
 
   it('crosses joined bridges into far resources and ignores supplied list arms', () => {
@@ -298,25 +308,27 @@ describe('resourcesReachableFrom', () => {
       },
     });
 
-    expect(sorted(resourcesReachableFrom(bridgedMap, 'db:Project', 'read'))).toEqual([
+    expect(sorted(relationDelegationResources(bridgedMap, 'db:Project', 'read'))).toEqual([
       'crm:Account',
       'db:Project',
     ]);
   });
 
   it('terminates on self-referencing relation cycles and ignores unknown or prototype action names', () => {
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Folder', 'read'))).toEqual([
+    expect(sorted(relationDelegationResources(baseMap, 'db:Folder', 'read'))).toEqual([
       'db:Folder',
       'db:Organization',
     ]);
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Unknown', 'read'))).toEqual(['db:Unknown']);
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project', 'missingAction'))).toEqual([
+    expect(sorted(relationDelegationResources(baseMap, 'db:Unknown', 'read'))).toEqual([
+      'db:Unknown',
+    ]);
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project', 'missingAction'))).toEqual([
       'db:Project',
     ]);
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project', 'toString'))).toEqual([
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project', 'toString'))).toEqual([
       'db:Project',
     ]);
-    expect(sorted(resourcesReachableFrom(baseMap, 'db:Project', 'constructor'))).toEqual([
+    expect(sorted(relationDelegationResources(baseMap, 'db:Project', 'constructor'))).toEqual([
       'db:Project',
     ]);
   });
@@ -335,13 +347,13 @@ describe('resourcesReachableFrom', () => {
       },
     );
 
-    expect(sorted(resourcesReachableFrom(freshMap, 'db:Space', 'read'))).toEqual(['db:Space']);
+    expect(sorted(relationDelegationResources(freshMap, 'db:Space', 'read'))).toEqual(['db:Space']);
 
     // Mutate before freeze: unfrozen permissions must not be stale-cached.
     freshMap.permissions['db:Space'] = {
       actions: { read: { rel: 'organization', action: 'read' } },
     };
-    expect(sorted(resourcesReachableFrom(freshMap, 'db:Space', 'read'))).toEqual([
+    expect(sorted(relationDelegationResources(freshMap, 'db:Space', 'read'))).toEqual([
       'db:Organization',
       'db:Space',
     ]);
@@ -351,12 +363,57 @@ describe('resourcesReachableFrom', () => {
     reflect(createPermissions(), { resource: 'db:Space' }, 'read');
     expect(Object.isFrozen(freshMap.permissions)).toBe(true);
 
-    const first = resourcesReachableFrom(freshMap, 'db:Space', 'read');
+    const first = relationDelegationResources(freshMap, 'db:Space', 'read');
     expect(sorted(first)).toEqual(['db:Organization', 'db:Space']);
     (first as Set<string>).add('db:Poisoned');
-    expect(sorted(resourcesReachableFrom(freshMap, 'db:Space', 'read'))).toEqual([
+    expect(sorted(relationDelegationResources(freshMap, 'db:Space', 'read'))).toEqual([
       'db:Organization',
       'db:Space',
     ]);
+  });
+
+  it('contract: supplying rowRuleShapes for exactly relationDelegationResources satisfies makeRebacAdmittedRecords without row_permission_rules refusal', () => {
+    const jsonColumn = { kind: 'scalar', type: 'Json', isList: false } as const;
+    const dbMap = baseMap.fieldMaps.db;
+    if (!dbMap) throw new Error('expected db fieldMap');
+    const mapWithPermissionRulesOnEveryModel: SchemaMap = {
+      ...baseMap,
+      fieldMaps: {
+        ...baseMap.fieldMaps,
+        db: {
+          ...dbMap,
+          models: Object.fromEntries(
+            Object.entries(dbMap.models).map(([modelName, modelDef]) => [
+              modelName,
+              {
+                ...modelDef,
+                fields: { ...modelDef.fields, permissionRules: jsonColumn },
+              },
+            ]),
+          ),
+        },
+      },
+    };
+
+    const reflect = makeRebacAdmittedRecords(mapWithPermissionRulesOnEveryModel);
+    const permix = createPermissions();
+    const cases: [string, string][] = [
+      ['db:Organization', 'read'],
+      ['db:Space', 'read'],
+      ['db:Project', 'read'],
+      ['db:Project', 'delete'],
+      ['db:ProjectIntegration', 'read'],
+      ['db:Artifact', 'read'],
+    ];
+
+    for (const [resource, action] of cases) {
+      const resources = relationDelegationResources(
+        mapWithPermissionRulesOnEveryModel,
+        resource,
+        action,
+      );
+      const rowRuleShapes = Object.fromEntries([...resources].map((key) => [key, []]));
+      expect(() => reflect(permix, { resource, rowRuleShapes }, action)).not.toThrow();
+    }
   });
 });

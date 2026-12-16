@@ -9,21 +9,21 @@ import {
 } from './evaluate';
 import { asOwner, permixId } from './identity';
 import { lensesAtRow, whyEntitlementWhereLeavesLens, whyRelationPathCannotBeWalked } from './lens';
-import { reachableFrom } from './reachableFrom';
+import { resourceDelegationActions } from './resourceDelegationActions';
 import type { SchemaMap } from './schemaMap';
 import type { Entitlement, PermixLike, Row } from './types';
 
 const holds = (where: Condition, record: Row): boolean => checkRule(where, record) === true;
 
-/** Every entitlement held on `permix` whose actions imply `action` on `resource`, in setup order. */
+/** Every entitlement held on `permix` whose actions grant `action` on `resource` by pure resource delegation, in setup order. */
 export const entitlementsForAction = (
   schemaMap: Pick<SchemaMap, 'permissions'>,
   permix: PermixLike,
   resource: string,
   action: string,
 ): Entitlement[] =>
-  [...reachableFrom(schemaMap, resource, action)].flatMap(
-    (implying) => permix.entitlements?.(resource, implying) ?? [],
+  [...resourceDelegationActions(schemaMap, resource, action)].flatMap(
+    (delegationAction) => permix.entitlements?.(resource, delegationAction) ?? [],
   );
 
 /**

@@ -11,7 +11,7 @@ const reachedByMap = new WeakMap<object, Map<string, readonly string[]>>();
 const visitKeyOf = (at: LensesAtRow, action: string): string =>
   `${at.resource}\u0000${action}\u0000${at.under?.list ?? ''}\u0000${at.under?.prefix.join('.') ?? ''}`;
 
-const resourcesReachedFrom = (
+const delegationResourcesOf = (
   schemaMap: ResolvedSchemaMap,
   resource: string,
   actionOrRule?: ActionRule,
@@ -80,14 +80,14 @@ const resourcesReachedFrom = (
 };
 
 /**
- * Every resource (`map:Model`) reachable through `schemaMap.permissions` starting from `resource`
- * (itself included): follows same-resource action delegations, `{ rel, action }` hops (followed
- * to-one relations and joined bridges), and `{ rel, arrayOperator: 'any', condition }` declared
- * list arms. When `actionOrRule` is given, starts from that action or inline rule; when omitted,
- * walks every action declared on `resource`. Walks the static schema map only (not runtime
- * `additionalRules` or per-row `permissionRules`).
+ * Every resource (`map:Model`) reached by relation delegation from `resource` through
+ * `schemaMap.permissions` (itself included): follows resource delegations, `{ rel, action }`
+ * hops (followed to-one relations and joined bridges), and `{ rel, arrayOperator: 'any', condition }`
+ * declared list arms — across both `any` and `all` arms. When `actionOrRule` is given, starts from
+ * that action or inline rule; when omitted, walks every action declared on `resource`. Reads the
+ * static schema map only (not runtime `additionalRules` or per-row `permissionRules`).
  */
-export const resourcesReachableFrom = (
+export const relationDelegationResources = (
   schemaMap: SchemaMap,
   resource: string,
   actionOrRule?: ActionRule,
@@ -106,10 +106,10 @@ export const resourcesReachableFrom = (
         reachedByMap,
         resolved,
         key,
-        () => resourcesReachedFrom(resolved, resource, actionOrRule),
+        () => delegationResourcesOf(resolved, resource, actionOrRule),
         keep,
       ),
     );
   }
-  return new Set(resourcesReachedFrom(resolved, resource, actionOrRule));
+  return new Set(delegationResourcesOf(resolved, resource, actionOrRule));
 };

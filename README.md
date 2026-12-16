@@ -60,6 +60,8 @@ The nouns are below. The verbs, one per operation with the name that says the ac
 | **action** | a verb on a resource, defined by the schema (`own`, `manage`, `operate`, `read`, or your own) |
 | **schema map** | the one object every entry point takes: the field maps (`fieldMaps`), the `polymorphismRegistries`, the `bridges`, and the rules (`permissions`) |
 | **schema** | the rules of the schema map (`permissions`): per resource, the rule (`ActionRule`) that decides each action: a grant, a relation walk, a condition, or a combination |
+| **resource delegation** | a rule naming another action on the same resource (`manage: 'own'`, `read: 'operate'`); pure resource delegation is a bare name or top-level `any` (`resourceDelegationActions`) |
+| **relation delegation** | a rule crossing a relation to another resource — a `{ rel, action }` hop, joined bridge, or declared `down` list arm (`relationDelegationResources`) |
 | **grant** | an entry a role gives: actions on a resource or one record (`{ resource, id?, actions }`); the grants a permix holds are its table |
 | **entitlement** | an entry given beyond a role: actions on a resource, from an anchor, with an optional `where`, backed by whoever granted it |
 | **anchor** | the record an entitlement acts from, reached from the entitled record along `path` |
@@ -259,14 +261,15 @@ matches `makeRebacCheck(schemaMap)(permix, { ...subject, record }, actionOrRule)
   Note that quarantine is intentionally more forgiving than `makeRebacCheck` (which throws on an
   invalid stored rule on that record), while valid-but-unreflectable rules (such as a recursive
   relation cycle) still throw `ReflectionRefusal` rather than silently under-admitting valid rows.
-- **Knowing which stored rules to load (`resourcesReachableFrom`):** Before calling
+- **Knowing which stored rules to load (`relationDelegationResources`):** Before calling
   `admittedRecords(permix, { resource, additionalRules, rowRuleShapes }, actionOrRule)`, call
-  `resourcesReachableFrom(schemaMap, resource, actionOrRule)` to get the set of `map:Model`
-  resources reachable through `schemaMap.permissions` from `(resource, actionOrRule)` (following
-  delegations, to-one relations, joined bridges, and declared list arms). It walks the static
-  schema map only — if loaded `additionalRules` or `rowRuleShapes` themselves introduce `{ rel }`
-  or list hops to resources not reached by `schemaMap.permissions`, walk those stored rules too
-  (via `resourcesReachableFrom(schemaMap, targetResource, storedRule)`).
+  `relationDelegationResources(schemaMap, resource, actionOrRule)` to get the set of `map:Model`
+  resources reached by relation delegation (`{ rel, action }` hops, joined bridges, and declared
+  `down` list arms — following resource delegations and both `any` and `all` arms) from
+  `(resource, actionOrRule)`, itself included. It reads the static schema map only — if loaded
+  `additionalRules` or `rowRuleShapes` themselves introduce `{ rel }` or list hops to resources not
+  reached by `schemaMap.permissions`, walk those stored rules too (via
+  `relationDelegationResources(schemaMap, targetResource, storedRule)`).
 - **Fail-closed refusals:** When an exact static condition cannot be constructed — an omitted
   `rowRuleShapes` on a `permissionRules`-bearing resource, a callback grant, a cross-source joined
   bridge, a recursive relation cycle, or an opaque `PermixLike` — it throws `ReflectionRefusal` with
@@ -443,7 +446,7 @@ crossed.
   (`grantsBelow` is about rows above the granted record, and an item is not one), so the outcome
   never turns on whether a loader hands the same object to an item and to a parent.
 - **`paths`** reports one admission per admitting item, merged when equal, and the list arm is
-  never pure delegation: `reachableFrom` and `capAtRole` do not pass through it.
+  never pure resource delegation: `resourceDelegationActions` and `capAtRole` do not pass through it.
 
 **Declare what the rule walks.** `validateSchemaMap` and the run time agree on what a declaration
 must carry: every relation a rule walks or reads under an item, followed through the actions the
@@ -809,7 +812,7 @@ await permix.setup(
 
 Entitlements never enter the table. The engine consults them at a node only after the table and
 the schema rule both miss, with the record in hand. An entitlement answers an action when it holds
-that action or one that implies it by pure delegation (`reachableFrom`): `manage` answers `read`
+that action or one that implies it by pure resource delegation (`resourceDelegationActions`): `manage` answers `read`
 where `read` delegates up to `manage`. One applies when all three hold:
 
 - **Its `anchor` is reached along its `path`.** `anchor.path` names the relations from the
@@ -985,7 +988,7 @@ missing list or pseudo field. Annotations on models that are not resources are n
    which is what makes a pass on the pseudo record hold for every record the `where` admits.
 2. **One held entitlement.** Failing that, the entry is one entitlement the writer holds, passed on
    whole: the same `resource` and anchor (resource, id, path); each granted action one it holds or
-   reaches by pure delegation (a bare action name, alone or an arm of a top-level `any`: holding
+   reaches by pure resource delegation (a bare action name, alone or an arm of a top-level `any`: holding
    `manage` grants `read` when `read` is `{ any: ['manage', …] }`); its `where` copied or narrowed
    (every condition of the held `where`, meaning itself or each child of its top `all`, among the
    entry's); and whoever granted the held one still takes each granted action on the pseudo record, so
@@ -1030,9 +1033,9 @@ could pass on only a copy of `manage` on s1).
   grant check's first pass reads it. `setup` keeps it, a marked row and its
   unmarked twin are two rows, and neither makes the other redundant.
 
-`reachableFrom(schemaMap, resource, action)` is that pure-delegation walk: the actions on `resource`
-whose holding grants `action` (itself included). `capAtRole` keeps a delegate's entries at its
-ceiling by it.
+`resourceDelegationActions(schemaMap, resource, action)` is that pure resource-delegation walk: the
+actions on `resource` that `action` delegates to (bare name or top-level `any`), itself included —
+holding any of them grants `action`. `capAtRole` keeps a delegate's entries at its ceiling by it.
 
 Permissions evaluates every rule with exact strings (json-rules `string.caseInsensitive` and
 `string.fuzzy` off), whatever the app sets globally, so grant time and read time always agree; a
@@ -1090,7 +1093,7 @@ const permix = await permixOf(permissions);
 - **A ceiling never carries entitlements.** Without `full`, the owner's role grants are kept
   at the ceiling and its entitlement groups are dropped. `capAtRole(schemaMap, entry, ceiling)` keeps
   action `x` on the entry's resource when the ceiling (the action the delegate's role maps to)
-  reaches `x` by pure delegation (`reachableFrom`) and the entry holds something that does: `own`
+  reaches `x` by pure resource delegation (`resourceDelegationActions`) and the entry holds something that does: `own`
   at `operate` keeps `operate` and `read` where `read` delegates to `operate` and `operate` to
   `manage` to `own`; `read` at `operate` stays `read`; an entry on a resource without the ceiling
   action is dropped. No role ladder: the schema's chain is the only order. A conditional action is
@@ -1345,11 +1348,11 @@ and declare in the map any computed value a rule reads.
   row `at` (a `lensesAtRow` or `lensesAtListItem` result) after the dotted `walked` path: each
   followed to-one relation and bridge whose walk `validateSchemaMap` accepts, with the resource it
   lands on. `declaredListsOf(schemaMap, resource)` returns the fields a list arm may cross.
-- `resourcesReachableFrom(schemaMap, resource, actionOrRule?)` returns every resource (`map:Model`)
-  reachable through `schemaMap.permissions` starting from `resource` (itself included), following
-  action delegations, to-one/bridge `{ rel, action }` hops, and declared list arms (`down`). Pass
-  an action name or inline `ActionRule` to narrow to what that rule reaches, or omit it to walk
-  every action declared on `resource` (walks the static schema map only, not runtime
+- `relationDelegationResources(schemaMap, resource, actionOrRule?)` returns every resource (`map:Model`)
+  reached by relation delegation (`{ rel, action }` hops, joined bridges, and declared `down` list
+  arms, following resource delegations and both `any`/`all` arms) from `resource`, itself included.
+  Pass an action name or inline `ActionRule` to narrow to what that rule reaches, or omit it to
+  walk every action declared on `resource` (reads the static schema map only, not runtime
   `additionalRules` or per-row `permissionRules`).
 - `schemaRuleIssues(schemaMap)` returns the issues of every rule in `schemaMap.permissions` that is not well
   formed and positive, without the field maps or the cycle check. It is the test a check runs on

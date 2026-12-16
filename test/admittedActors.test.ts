@@ -374,7 +374,7 @@ const schemaMap: SchemaMap<Resource> = {
           ],
         },
         operate: 'manage',
-        // Non-standard chain: manage wraps `all`, so `own` does NOT imply `read` via reachableFrom.
+        // Non-standard chain: manage wraps `all`, so `own` does NOT imply `read` via resourceDelegationActions.
         manage: {
           all: [actorIsUser, 'own'],
         },

@@ -1,3 +1,17 @@
+## 1.1.0 — `relationDelegationResources` and `resourceDelegationActions` (Breaking)
+
+Breaking rename (no compatibility alias; `1.0.0` is pre-users):
+
+- **Breaking: `reachableFrom` renamed to `resourceDelegationActions(schemaMap, resource, action)`**:
+  returns the actions on one `resource` that `action` delegates to by pure resource delegation
+  (bare name or top-level `any`), itself included.
+- **Added `relationDelegationResources(schemaMap, resource, actionOrRule?)`**: returns every
+  `map:Model` resource reached by relation delegation (`{ rel, action }` hops, joined bridges, and
+  declared `down` list arms — following resource delegations across both `any` and `all` arms) from
+  `(resource, actionOrRule?)`, itself included. Static schema map only — lets callers know which
+  resources' stored rules (`additionalRules` / `rowRuleShapes`) to load before calling
+  `makeRebacAdmittedRecords`.
+
 ## 1.0.0 — forward & reverse reflection, declarative `AdditionalRules`, and dotted `ListCheck.rel`
 
 Breaking, with no compatibility path (no users). Requires `@inixiative/json-rules` `^4.10.0`.

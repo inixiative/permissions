@@ -1,5 +1,5 @@
 import type { ValidationIssue } from '@inixiative/json-rules';
-import { allDelegates, delegationReach } from './reachableFrom';
+import { allDelegates, delegationReach } from './resourceDelegationActions';
 import type { SchemaMap } from './schemaMap';
 
 /** Where an action's rule sits: the map, the resource, the action, and the other rule sets that reach the same record (`action → rule`). */

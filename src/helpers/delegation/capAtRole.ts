@@ -1,12 +1,12 @@
 import { union } from 'lodash-es';
 import type { PermissionEntry } from '../../core/permix';
-import { reachableFrom } from '../../core/reachableFrom';
+import { resourceDelegationActions } from '../../core/resourceDelegationActions';
 import type { SchemaMap } from '../../core/schemaMap';
 
 /**
  * `entry` kept at `ceiling` — the action the delegate's role maps to — by the map's chain of rules on
- * its resource: each action the ceiling reaches by pure delegation and the entry holds or implies,
- * as plain `true`. Null when nothing is kept. A conditional action is not held.
+ * its resource: each action the ceiling reaches by pure resource delegation and the entry holds or
+ * implies, as plain `true`. Null when nothing is kept. A conditional action is not held.
  */
 export const capAtRole = <Action extends string = string>(
   schemaMap: SchemaMap,
@@ -18,8 +18,8 @@ export const capAtRole = <Action extends string = string>(
     Object.keys(schemaMap.permissions[entry.resource]?.actions ?? {}),
     Object.keys(entry.actions),
   ).filter((action) => {
-    const implying = reachableFrom(schemaMap, entry.resource, action);
-    return implying.has(ceiling) && [...implying].some(held);
+    const delegationActions = resourceDelegationActions(schemaMap, entry.resource, action);
+    return delegationActions.has(ceiling) && [...delegationActions].some(held);
   });
   return kept.length
     ? {
