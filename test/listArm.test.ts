@@ -15,7 +15,7 @@ import {
   pseudoRecordsOfEntitlement,
   type ResourcePermission,
   type Row,
-  reachableFrom,
+  resourceDelegationActions,
   type SchemaMap,
   validateActionRule,
   validateSchemaMap,
@@ -458,11 +458,11 @@ describe('entitlements met on an item', () => {
 
 describe('capping, paths and cycles', () => {
   test('the list arm is not pure delegation: nothing is reached or kept through it', () => {
-    expect([...reachableFrom(mapWith(schemaMap, schema), 'db:Conversation', 'chat')]).toEqual([
-      'chat',
-    ]);
     expect([
-      ...reachableFrom(mapWith(schemaMap, schema), 'db:Conversation', 'isParticipant'),
+      ...resourceDelegationActions(mapWith(schemaMap, schema), 'db:Conversation', 'chat'),
+    ]).toEqual(['chat']);
+    expect([
+      ...resourceDelegationActions(mapWith(schemaMap, schema), 'db:Conversation', 'isParticipant'),
     ]).toEqual(['isParticipant']);
     const entry: PermissionEntry = { resource: 'db:Conversation', actions: { manage: true } };
     expect(capAtRole(mapWith(schemaMap, schema), entry, 'isParticipant')).toBeNull();

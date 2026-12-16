@@ -5,9 +5,9 @@ import {
   type Walk,
   type WalkLeaves,
 } from '../evaluate';
-import { reachableFrom } from '../reachableFrom';
 import { recordId } from '../recordId';
 import { isSuppliedPath, reflectCondition } from '../reflectCondition';
+import { resourceDelegationActions } from '../resourceDelegationActions';
 import type { SchemaMap } from '../schemaMap';
 import { isSuppliedPathGiven, recordWithSuppliedData } from '../supplied';
 import type {
@@ -118,7 +118,7 @@ export const makeRebacAdmittedActors = <R extends string = string>(
       entitled: (walk, resource, record, action) => {
         const anchors = anchorsFor(walk, resource, record);
         if (anchors.length === 0) return false;
-        const actions = reachableFrom(walk.schemaMap, resource, action);
+        const actions = resourceDelegationActions(walk.schemaMap, resource, action);
         const rowKey = identifyRowOncePerCheck(walk, resource, record);
         const anchorsKey = anchors
           .map((anchor) => `${anchor.resource}\u0000${anchor.id}\u0000${anchor.path ?? ''}`)
@@ -126,7 +126,7 @@ export const makeRebacAdmittedActors = <R extends string = string>(
         const key = `${resource}\u0000${rowKey}\u0000${anchorsKey}`;
         const existing = candidates.get(key);
         if (existing) {
-          for (const implying of actions) existing.actions.add(implying);
+          for (const delegationAction of actions) existing.actions.add(delegationAction);
         } else {
           candidates.set(key, { resource, record, actions: new Set(actions), anchors });
         }

@@ -4,7 +4,7 @@ import type { SchemaMap } from './schemaMap';
 
 type Delegates = (rule: unknown) => string[];
 
-/** The actions an action is implied by: a bare name, or the bare names of a top-level `any`. */
+/** The actions an action delegates to by pure resource delegation: a bare name, or the bare names of a top-level `any`. */
 const pureDelegates: Delegates = (rule) => {
   if (typeof rule === 'string') return [rule];
   if (!isPlainObject(rule)) return [];
@@ -43,8 +43,8 @@ export const delegationReach = (
 
 const reached = new WeakMap<object, Map<string, ReadonlySet<string>>>();
 
-// why: the rules are frozen on first use, so what an action is implied by never changes
-export const reachableFrom = (
+// why: the rules are frozen on first use, so what an action delegates to never changes
+export const resourceDelegationActions = (
   { permissions }: Pick<SchemaMap, 'permissions'>,
   resource: string,
   action: string,

@@ -28,10 +28,11 @@ export {
   type SetupOptions,
 } from './src/core/permix';
 export { pseudoRecordsBelowAnchor, pseudoRecordsOfEntitlement } from './src/core/pseudoRecords';
-export { reachableFrom } from './src/core/reachableFrom';
 export * from './src/core/redundantEntitlements';
 export * from './src/core/reflectionErrors';
+export { relationDelegationResources } from './src/core/relationDelegationResources';
 export { suppliedMapNamesOf } from './src/core/resolvedSchemaMap';
+export { resourceDelegationActions } from './src/core/resourceDelegationActions';
 export type {
   PolymorphicAxis,
   PolymorphismRegistry,
