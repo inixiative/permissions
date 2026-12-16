@@ -65,7 +65,7 @@ const RULES: { verb: string; pattern: RegExp; owners: string[] }[] = [
   },
   {
     verb: 'compose a separated key (field-map separatedKey)',
-    pattern: /\\u0000|\\x00/,
+    pattern: /\\u0000|\\x00|\\0(?![0-7])/,
     owners: [],
   },
 ];

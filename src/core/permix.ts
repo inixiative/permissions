@@ -1,4 +1,4 @@
-import { own } from '@inixiative/field-map';
+import { own, separatedKey } from '@inixiative/field-map';
 import type { Condition } from '@inixiative/json-rules';
 import { castArray } from 'lodash-es';
 import { createPermix } from 'permix';
@@ -138,7 +138,13 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           const { resource, anchor, where, actions, ref, grantsBelow } = entry;
           const owner = options?.owner as PermixLike;
           // Two rows alike but for their ref are two rows.
-          const same = `${permixId(owner)}\0${resource}\0${JSON.stringify(anchor)}\0${JSON.stringify(where)}\0${ref ?? ''}`;
+          const same = separatedKey(
+            String(permixId(owner)),
+            resource,
+            JSON.stringify(anchor),
+            JSON.stringify(where),
+            ref,
+          );
           const alike = granted.get(same) ?? [];
           if (alike.some((held) => coversEntitlement(held, entry))) continue;
           granted.set(same, [...alike, entry]);
@@ -152,7 +158,7 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           };
           for (const [action, value] of Object.entries(actions)) {
             if (value !== true) continue;
-            const key = `${resource}\0${action}`;
+            const key = separatedKey(resource, action);
             const list = entitlements.get(key);
             if (list) list.push(held);
             else entitlements.set(key, [held]);
@@ -175,7 +181,9 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
       }
       await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
     },
-    entitlements: (resource, action) => [...(entitlements.get(`${resource}\0${action}`) ?? [])],
+    entitlements: (resource, action) => [
+      ...(entitlements.get(separatedKey(resource, action)) ?? []),
+    ],
     setSuperadmin: (value) => {
       isSuperadmin = value;
     },
