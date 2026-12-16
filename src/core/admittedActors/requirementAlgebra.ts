@@ -1,3 +1,4 @@
+import { separatedKey } from '@inixiative/field-map';
 import { andCondition, type Condition, orCondition } from '@inixiative/json-rules';
 import { type Algebra, booleanAlgebra } from '../algebra';
 
@@ -28,7 +29,7 @@ export type ActorRequirement<R extends string = string> =
   | { all: ActorRequirement<R>[] };
 
 const grantKey = <R extends string>({ resource, action, id }: ActorGrant<R>): string =>
-  `${resource}\u0000${action}\u0000${id === null ? 'N' : `I:${id}`}`;
+  separatedKey(resource, action, id === null ? 'N' : `I:${id}`);
 
 const foldRequirement = <R extends string>(
   key: 'any' | 'all',

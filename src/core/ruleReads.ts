@@ -1,3 +1,4 @@
+import { separatedKey } from '@inixiative/field-map';
 import { endpointKey, type ValidationIssue } from '@inixiative/json-rules';
 import { bridgeHop } from './bridgeHop';
 import { resourceHasNoFieldMap } from './errors';
@@ -77,7 +78,7 @@ export const relIssues = (
 ): ValidationIssue[] => {
   const { resource, under } = at;
   const follow = (landed: LensesAtRow, action: string): ValidationIssue[] => {
-    const key = `${landed.resource}\u0000${action}\u0000${landed.under?.prefix.join('.')}`;
+    const key = separatedKey(landed.resource, action, landed.under?.prefix.join('.'));
     if (!seen || seen.has(key)) return [];
     seen.add(key);
     return relIssues(

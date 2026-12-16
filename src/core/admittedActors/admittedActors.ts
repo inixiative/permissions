@@ -1,3 +1,4 @@
+import { separatedKey } from '@inixiative/field-map';
 import { anchorsReachedFrom } from '../anchorPath';
 import {
   holdsOnSuppliedList,
@@ -92,7 +93,7 @@ export const makeRebacAdmittedActors = <R extends string = string>(
         byScope = new Map();
         anchorsByRow.set(record, byScope);
       }
-      const scopeKey = `${resource}\u0000${walk.under ? `${walk.under.list}:${walk.under.prefix.join('.')}` : ''}`;
+      const scopeKey = separatedKey(resource, walk.under?.list, walk.under?.prefix.join('.'));
       const cached = byScope.get(scopeKey);
       if (cached) return cached;
       const computed = anchorsReachedFrom(
@@ -120,10 +121,10 @@ export const makeRebacAdmittedActors = <R extends string = string>(
         if (anchors.length === 0) return false;
         const actions = resourceDelegationActions(walk.schemaMap, resource, action);
         const rowKey = identifyRowOncePerCheck(walk, resource, record);
-        const anchorsKey = anchors
-          .map((anchor) => `${anchor.resource}\u0000${anchor.id}\u0000${anchor.path ?? ''}`)
-          .join('\u0001');
-        const key = `${resource}\u0000${rowKey}\u0000${anchorsKey}`;
+        const anchorsKey = JSON.stringify(
+          anchors.map((anchor) => [anchor.resource, anchor.id, anchor.path ?? '']),
+        );
+        const key = separatedKey(resource, rowKey, anchorsKey);
         const existing = candidates.get(key);
         if (existing) {
           for (const delegationAction of actions) existing.actions.add(delegationAction);

@@ -1,4 +1,4 @@
-import { own } from '@inixiative/field-map';
+import { own, separatedKey } from '@inixiative/field-map';
 import { answerOnce } from './freezeThenJudgeOnce';
 import { type LensesAtRow, lensesAtListItem, lensesAtRow } from './lens';
 import { resolvedSchemaMap } from './resolvedSchemaMap';
@@ -9,7 +9,7 @@ import type { ActionRule } from './types';
 const reachedByMap = new WeakMap<object, Map<string, readonly string[]>>();
 
 const visitKeyOf = (at: LensesAtRow, action: string): string =>
-  `${at.resource}\u0000${action}\u0000${at.under?.list ?? ''}\u0000${at.under?.prefix.join('.') ?? ''}`;
+  separatedKey(at.resource, action, at.under?.list, at.under?.prefix.join('.'));
 
 const delegationResourcesOf = (
   schemaMap: ResolvedSchemaMap,
@@ -96,8 +96,8 @@ export const relationDelegationResources = (
   if (actionOrRule === undefined || typeof actionOrRule === 'string') {
     const key =
       actionOrRule === undefined
-        ? `${resource}\u0000all`
-        : `${resource}\u0000action\u0000${actionOrRule}`;
+        ? separatedKey(resource, 'all')
+        : separatedKey(resource, 'action', actionOrRule);
     const keep =
       Object.isFrozen(resolved.permissions) &&
       (!resolved.declaredBridges || Object.isFrozen(resolved.declaredBridges));

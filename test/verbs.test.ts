@@ -63,6 +63,11 @@ const RULES: { verb: string; pattern: RegExp; owners: string[] }[] = [
     pattern: /Object\.freeze\(/,
     owners: ['src/core/freezeThenJudgeOnce.ts'],
   },
+  {
+    verb: 'compose a separated key (field-map separatedKey)',
+    pattern: /\\u0000|\\x00/,
+    owners: [],
+  },
 ];
 
 describe('one implementation per verb (docs/VERBS.md)', () => {

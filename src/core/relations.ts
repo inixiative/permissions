@@ -1,4 +1,4 @@
-import type { RelationField } from '@inixiative/field-map';
+import { type RelationField, separatedKey, separatedKeyParts } from '@inixiative/field-map';
 import type { LensNarrowing, ModelNarrowing } from '@inixiative/json-rules';
 import { answerOnce } from './freezeThenJudgeOnce';
 import {
@@ -92,7 +92,7 @@ const indexAnnotations = (
         throw new Error(`${at}: \`down\` loads the list, \`hydrate: false\` says not to`);
       if ('down' in annotation)
         index.lists.set(
-          `${resource}\u0000${name}`,
+          separatedKey(resource, name),
           listDeclaredByDown(fieldMapsWithPolymorphism, resource, name, annotation.down),
         );
       if ('pseudoField' in annotation) {
@@ -178,7 +178,7 @@ export const listOf = <R extends string>(
   resource: R,
   segment: string,
 ): ListRelation<R> | null =>
-  (indexMap(fieldMapsWithPolymorphism).lists.get(`${resource}\u0000${segment}`) as
+  (indexMap(fieldMapsWithPolymorphism).lists.get(separatedKey(resource, segment)) as
     | ListRelation<R>
     | undefined) ?? null;
 
@@ -188,7 +188,7 @@ export const listsOf = <R extends string>(
   resource: R,
 ): [string, ListRelation<R>][] =>
   [...indexMap(fieldMapsWithPolymorphism).lists].flatMap(([key, list]) => {
-    const [of, name] = key.split('\u0000') as [string, string];
+    const [of, name] = separatedKeyParts(key) as [string, string];
     return of === resource ? [[name, list as ListRelation<R>] as [string, ListRelation<R>]] : [];
   });
 
@@ -219,7 +219,7 @@ export const followedToOneRelationOrWhyNot = <R extends string>(
   answerOnce(
     followedToOneRelations,
     indexMap(fieldMapsWithPolymorphism),
-    `${resource}\u0000${segment}`,
+    separatedKey(resource, segment),
     () => {
       const field = fieldOfResource(fieldMapsWithPolymorphism, resource, segment);
       const at = `\`${resource}.${segment}\``;

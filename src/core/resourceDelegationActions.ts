@@ -1,3 +1,4 @@
+import { separatedKey } from '@inixiative/field-map';
 import { isPlainObject } from 'lodash-es';
 import { answerOnce } from './freezeThenJudgeOnce';
 import type { SchemaMap } from './schemaMap';
@@ -53,7 +54,7 @@ export const resourceDelegationActions = (
   return answerOnce(
     reached,
     permissions,
-    `${resource}\u0000${action}`,
+    separatedKey(resource, action),
     () => delegationReach([action], (next) => [actions[next]], pureDelegates),
     Object.isFrozen(permissions),
   );

@@ -1,3 +1,4 @@
+import { separatedKey } from '@inixiative/field-map';
 import { hasNoValue, idField } from '../../core/recordId';
 import { followedToOneRelationsOf, listsOf, type Relation } from '../../core/relations';
 import { identityColumnsOfRow, keyFromResourceAndColumns } from '../../core/rowKeys';
@@ -23,7 +24,7 @@ const whereOf = (relation: Relation, row: Row): Row | null => {
 };
 
 const batchKeyOf = (resource: string, where: Row): string =>
-  `${resource}\u0000${JSON.stringify(Object.keys(where).sort((a, b) => a.localeCompare(b)))}`;
+  separatedKey(resource, JSON.stringify(Object.keys(where).sort((a, b) => a.localeCompare(b))));
 
 const addToLayer = <R extends string>(
   run: HydrationRun<R>,

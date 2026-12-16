@@ -1,4 +1,4 @@
-import { hasColumn, own } from '@inixiative/field-map';
+import { hasColumn, own, separatedKey } from '@inixiative/field-map';
 import {
   ArrayOperator,
   andCondition,
@@ -104,7 +104,12 @@ const reportInvalidStoredRule = <R extends string>(
   info: InvalidStoredRule,
 ): void => {
   if (!context.onInvalidStoredRule) return;
-  const key = `${info.source}\u0000${info.resource}\u0000${info.action}\u0000${info.error.message}`;
+  const key = separatedKey(
+    info.source,
+    info.resource,
+    info.action,
+    JSON.stringify(info.error.message),
+  );
   if (context.reportedInvalidRules.has(key)) return;
   context.reportedInvalidRules.add(key);
   context.onInvalidStoredRule(info);
@@ -184,7 +189,12 @@ const reflectEntitlement = <R extends string>(
   action: string,
   at: Position,
 ): Condition => {
-  const ownerHopKey = `${permixId(entitlement.owner)}\u0000${at.hopPath}\u0000${resource}\u0000${action}`;
+  const ownerHopKey = separatedKey(
+    String(permixId(entitlement.owner)),
+    at.hopPath,
+    resource,
+    action,
+  );
   if (context.activeAtHop.has(ownerHopKey)) return false;
 
   const { anchor, where } = entitlement;
@@ -294,8 +304,8 @@ const reflectNamedAction = <R extends string>(
     );
 
   const tableKey = permixId(permix);
-  const recursionKey = `${tableKey}\u0000${at.under?.list ?? ''}\u0000${resource}\u0000${action}`;
-  const hopKey = `${tableKey}\u0000${at.hopPath}\u0000${resource}\u0000${action}`;
+  const recursionKey = separatedKey(String(tableKey), at.under?.list, resource, action);
+  const hopKey = separatedKey(String(tableKey), at.hopPath, resource, action);
   if (context.activeRecursion.has(recursionKey))
     throw new ReflectionRefusal(
       'cycle',

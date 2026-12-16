@@ -1,4 +1,4 @@
-import { type FieldMap, hasColumn } from '@inixiative/field-map';
+import { type FieldMap, hasColumn, separatedKey, separatedKeyParts } from '@inixiative/field-map';
 import {
   type Condition,
   endpointKey,
@@ -141,13 +141,13 @@ const spellEveryFollowedRelationChain = (
       if (!relation.kinds) always.push(1 + below.size);
       else
         for (const value of relation.kinds.values) {
-          const kind = `${relation.kinds.field}\u0000${value}`;
+          const kind = separatedKey(relation.kinds.field, value);
           byKind.set(kind, (byKind.get(kind) ?? 0) + 1 + below.size);
         }
     }
     const largest = new Map<string, number>();
     for (const [kind, size] of byKind) {
-      const axis = kind.split('\u0000')[0] as string;
+      const [axis] = separatedKeyParts(kind) as [string];
       largest.set(axis, Math.max(largest.get(axis) ?? 0, size));
     }
     const size = [...always, ...largest.values()].reduce((sum, n) => sum + n, 0);
@@ -169,12 +169,13 @@ const lensesBuiltOnceAt = (
 ) => {
   const { lenses } = indexMap(schemaMap);
   if (!fieldMapOfResource(schemaMap, resource)) return { lens: null, rule: null };
+  const ruleKey = separatedKey('rule', key);
   if (!lenses.has(key)) {
     const spelled = tree();
     lenses.set(key, lensAnchoredAtResource(schemaMap, resource, spelled, false));
-    lenses.set(`rule\u0000${key}`, lensAnchoredAtResource(schemaMap, resource, spelled, true));
+    lenses.set(ruleKey, lensAnchoredAtResource(schemaMap, resource, spelled, true));
   }
-  return { lens: lenses.get(key) ?? null, rule: lenses.get(`rule\u0000${key}`) ?? null };
+  return { lens: lenses.get(key) ?? null, rule: lenses.get(ruleKey) ?? null };
 };
 
 const lensesAndSizeOfResource = (schemaMap: ResolvedSchemaMap, resource: string) => {
@@ -201,7 +202,7 @@ const lensesAtLandingUnderListItem = (
   schemaMap: ResolvedSchemaMap,
   under: PositionUnderListItem,
 ): LensesAtRow => {
-  const key = `${under.list}\u0000${under.prefix.join('.')}`;
+  const key = separatedKey(under.list, under.prefix.join('.'));
   let resource = under.listRelation.resource;
   let tree = under.listRelation.down;
   for (const segment of under.prefix) {

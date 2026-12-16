@@ -1,4 +1,4 @@
-import { own } from '@inixiative/field-map';
+import { own, separatedKey } from '@inixiative/field-map';
 import {
   type BridgeDictionary,
   type Condition,
@@ -255,7 +255,7 @@ const walkActionRules = <R extends string, T>(
     ? (rawRowRules as Record<string, ActionRule>)
     : undefined;
   const additionalRuleMaps = additionalRuleMapsFor(resource, walk.additionalRuleSources);
-  const node = `${resource}\u0000${actionOrRule}`;
+  const node = separatedKey(resource, actionOrRule);
   const rowRule = rowRules ? own(rowRules, actionOrRule) : undefined;
   const rowRuleHolds =
     rowRule !== undefined &&
