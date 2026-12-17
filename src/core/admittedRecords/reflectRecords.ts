@@ -19,6 +19,7 @@ import { anchorPathRelations } from '../anchorPath';
 import { bridgeHop } from '../bridgeHop';
 import { entitlementsForAction } from '../entitled';
 import { holdsOnSuppliedList } from '../evaluate';
+import { answerOnce } from '../freezeThenJudgeOnce';
 import { asOwner, permixId } from '../identity';
 import {
   lensesAtRow,
@@ -27,6 +28,7 @@ import {
   whyEntitlementWhereLeavesLens,
   whyRelationPathCannotBeWalked,
 } from '../lens';
+import { losslessValueKey } from '../losslessValueKey';
 import { grantsOf } from '../permix';
 import { reflectCondition } from '../reflectCondition';
 import { type InvalidStoredRule, ReflectionRefusal } from '../reflectionErrors';
@@ -66,6 +68,13 @@ type Position = {
   under?: PositionUnderListItem;
 };
 
+type ReflectedOutcome = {
+  condition: Condition;
+  /** True when an `activeAtHop` entitlement guard short-circuited anywhere in this subtree, so
+   *  the result depends on the active call stack and must not be cached across positions. */
+  hitHopGuard: boolean;
+};
+
 type ReflectionContext<R extends string> = {
   schemaMap: ResolvedSchemaMap<R>;
   idField: string;
@@ -77,8 +86,22 @@ type ReflectionContext<R extends string> = {
   reportedInvalidRules: Set<string>;
   suppliedRows: Map<string, Row>;
   pinnedRowShapes: Map<string, Record<string, ActionRule>>;
+  reflectedActions: Map<string, Condition>;
+  prefixedConditions: WeakMap<object, Map<string, Condition>>;
+  whereKeys: WeakMap<object, string | null>;
   activeRecursion: Set<string>;
   activeAtHop: Set<string>;
+};
+
+const prefixedConditionFor = <R extends string>(
+  context: ReflectionContext<R>,
+  condition: Condition,
+  prefix: string,
+): Condition => {
+  if (typeof condition !== 'object' || condition === null) return condition;
+  return answerOnce(context.prefixedConditions, condition, prefix, () =>
+    prefixConditionFields(condition, prefix, { paths: true }),
+  );
 };
 
 const suppliedRowFor = <R extends string>(context: ReflectionContext<R>, resource: string): Row => {
@@ -124,9 +147,9 @@ const reflectRowRuleShape = <R extends string>(
   additionalRuleMaps: readonly Record<string, ActionRule>[],
   at: Position,
   emitGuard: boolean,
-): Condition => {
+): ReflectedOutcome => {
   const rule = own(shape, action);
-  if (rule === undefined) return false;
+  if (rule === undefined) return { condition: false, hitHopGuard: false };
   const valid = assertOrReportStoredActionRule(
     context.schemaMap,
     resource,
@@ -139,9 +162,9 @@ const reflectRowRuleShape = <R extends string>(
           reportInvalidStoredRule(context, { resource, action, source: 'rowRule', rule, error })
       : undefined,
   );
-  if (!valid) return false;
-  const residual = reflectRule(context, permix, resource, rule, at);
-  if (residual === false) return false;
+  if (!valid) return { condition: false, hitHopGuard: false };
+  const residual = reflectRuleOutcome(context, permix, resource, rule, at);
+  if (residual.condition === false) return residual;
   if (!emitGuard) return residual;
   const guard: Condition = {
     field: 'permissionRules',
@@ -149,7 +172,10 @@ const reflectRowRuleShape = <R extends string>(
     value: shape as unknown as RuleValue,
     caseInsensitive: false,
   };
-  return andCondition([guard, residual]);
+  return {
+    condition: andCondition([guard, residual.condition]),
+    hitHopGuard: residual.hitHopGuard,
+  };
 };
 
 const reflectRowRulesForAction = <R extends string>(
@@ -160,7 +186,7 @@ const reflectRowRulesForAction = <R extends string>(
   shapes: readonly Record<string, ActionRule>[],
   additionalRuleMaps: readonly Record<string, ActionRule>[],
   at: Position,
-): Condition[] => {
+): ReflectedOutcome[] => {
   const pinned = context.pinnedRowShapes.get(at.hopPath);
   if (pinned !== undefined)
     return [
@@ -168,51 +194,52 @@ const reflectRowRulesForAction = <R extends string>(
     ];
   // Pin each shape at `at.hopPath` while reflecting its body so nested action delegations on the
   // same row cannot mix two different rows' shapes (avoiding spurious cross-row cycles).
-  const arms: Condition[] = [];
+  const outcomes: ReflectedOutcome[] = [];
   for (const shape of shapes) {
     context.pinnedRowShapes.set(at.hopPath, shape);
     try {
-      arms.push(
+      outcomes.push(
         reflectRowRuleShape(context, permix, resource, action, shape, additionalRuleMaps, at, true),
       );
     } finally {
       context.pinnedRowShapes.delete(at.hopPath);
     }
   }
-  return arms;
+  return outcomes;
 };
 
-const reflectEntitlement = <R extends string>(
+const reflectEntitlementGroup = <R extends string>(
   context: ReflectionContext<R>,
-  entitlement: Entitlement,
+  representative: Entitlement,
+  anchorIds: readonly string[],
   resource: R,
   action: string,
   at: Position,
-): Condition => {
+): ReflectedOutcome => {
   const ownerHopKey = separatedKey(
-    String(permixId(entitlement.owner)),
+    String(permixId(representative.owner)),
     at.hopPath,
     resource,
     action,
   );
-  if (context.activeAtHop.has(ownerHopKey)) return false;
+  if (context.activeAtHop.has(ownerHopKey)) return { condition: false, hitHopGuard: true };
 
-  const { anchor, where } = entitlement;
+  const { anchor, where } = representative;
   if (
     where !== undefined &&
     whyEntitlementWhereLeavesLens(context.schemaMap, resource, where) !== null
   )
-    return false;
+    return { condition: false, hitHopGuard: false };
   const itemLenses = at.under ? lensesAtRow(context.schemaMap, resource, at.under) : undefined;
   if (
     itemLenses &&
     anchor.path &&
     whyRelationPathCannotBeWalked(context.schemaMap, itemLenses, anchor.path) !== null
   )
-    return false;
+    return { condition: false, hitHopGuard: false };
 
   const hops = anchorPathRelations(context.schemaMap, resource, anchor);
-  if (!hops) return false;
+  if (!hops) return { condition: false, hitHopGuard: false };
 
   // Anchor paths enforce relation.kinds at every hop, matching anchorRowReachedFrom(..., true).
   const kindConditions: Condition[] = [];
@@ -233,10 +260,13 @@ const reflectEntitlement = <R extends string>(
   }
 
   const path = locationOf(at, resource, `${action}.entitlement`);
-  const idCondition = stringIdCondition(context.schemaMap, anchor.resource, context.idField, [
-    anchor.id,
-  ]);
-  if (idCondition === false) return false;
+  const idCondition = stringIdCondition(
+    context.schemaMap,
+    anchor.resource,
+    context.idField,
+    anchorIds,
+  );
+  if (idCondition === false) return { condition: false, hitHopGuard: false };
   const anchorCondition = anchor.path
     ? prefixConditionFields(idCondition, anchor.path, { paths: true })
     : idCondition;
@@ -251,12 +281,66 @@ const reflectEntitlement = <R extends string>(
           resource,
           ...(itemLenses ? { itemLenses } : {}),
         });
-  if (whereCondition === false) return false;
+  if (whereCondition === false) return { condition: false, hitHopGuard: false };
 
-  const ownerCondition = reflectRule(context, asOwner(entitlement.owner), resource, action, at);
-  if (ownerCondition === false) return false;
+  const ownerOutcome = reflectRuleOutcome(
+    context,
+    asOwner(representative.owner),
+    resource,
+    action,
+    at,
+  );
+  if (ownerOutcome.condition === false) return ownerOutcome;
 
-  return andCondition([...kindConditions, anchorCondition, whereCondition, ownerCondition]);
+  return {
+    condition: andCondition([
+      ...kindConditions,
+      anchorCondition,
+      whereCondition,
+      ownerOutcome.condition,
+    ]),
+    hitHopGuard: ownerOutcome.hitHopGuard,
+  };
+};
+
+const reflectEntitlements = <R extends string>(
+  context: ReflectionContext<R>,
+  entitlements: readonly Entitlement[],
+  resource: R,
+  action: string,
+  at: Position,
+): ReflectedOutcome[] => {
+  if (entitlements.length === 0) return [];
+  if (entitlements.length === 1) {
+    const only = entitlements[0];
+    return [reflectEntitlementGroup(context, only, [only.anchor.id], resource, action, at)];
+  }
+  const groups: { representative: Entitlement; anchorIds: string[] }[] = [];
+  const byKey = new Map<string, { representative: Entitlement; anchorIds: string[] }>();
+  for (const entitlement of entitlements) {
+    const whereKey =
+      entitlement.where === undefined ? '' : losslessValueKey(entitlement.where, context.whereKeys);
+    if (whereKey === null) {
+      groups.push({ representative: entitlement, anchorIds: [entitlement.anchor.id] });
+      continue;
+    }
+    const key = separatedKey(
+      entitlement.anchor.resource,
+      entitlement.anchor.path ?? '',
+      String(permixId(entitlement.owner)),
+      whereKey,
+    );
+    let group = byKey.get(key);
+    if (!group) {
+      group = { representative: entitlement, anchorIds: [] };
+      byKey.set(key, group);
+      groups.push(group);
+    }
+    group.anchorIds.push(entitlement.anchor.id);
+  }
+  return groups.map(({ representative, anchorIds }) =>
+    reflectEntitlementGroup(context, representative, anchorIds, resource, action, at),
+  );
 };
 
 const reflectNamedAction = <R extends string>(
@@ -265,7 +349,7 @@ const reflectNamedAction = <R extends string>(
   resource: R,
   action: string,
   at: Position,
-): Condition => {
+): ReflectedOutcome => {
   const path = locationOf(at, resource, action);
   const grants = grantsOf(permix, resource, action);
   if (grants === 'opaque')
@@ -280,7 +364,7 @@ const reflectNamedAction = <R extends string>(
       path,
       `callback grant on \`${resource}.${action}\` cannot be reflected statically`,
     );
-  if (grants === 'all') return true;
+  if (grants === 'all') return { condition: true, hitHopGuard: false };
 
   if (!modelOfResource(context.schemaMap, resource))
     throw new ReflectionRefusal(
@@ -313,6 +397,24 @@ const reflectNamedAction = <R extends string>(
       `recursive action \`${resource}.${action}\` cannot be reflected statically`,
     );
 
+  const pinnedShape = context.pinnedRowShapes.get(at.hopPath);
+  // Only cache outside list-item lenses (`!at.under`): inside a list item, `whyRelationPathCannotBeWalked`
+  // truncates deeper branches by prefix depth, so a non-throwing deeper evaluation could mask a cycle
+  // that a shallower caller would reach. Outside list items, every completed non-guarded subtree is
+  // provably acyclic and independent of ancestor call stack.
+  const cacheKey = at.under
+    ? null
+    : separatedKey(
+        String(tableKey),
+        resource,
+        action,
+        pinnedShape ? String(rowShapes?.indexOf(pinnedShape) ?? '') : '',
+      );
+  if (cacheKey !== null) {
+    const cached = context.reflectedActions.get(cacheKey);
+    if (cached !== undefined) return { condition: cached, hitHopGuard: false };
+  }
+
   context.activeRecursion.add(recursionKey);
   context.activeAtHop.add(hopKey);
   try {
@@ -322,7 +424,6 @@ const reflectNamedAction = <R extends string>(
     const actions = context.schemaMap.permissions[resource]?.actions;
     const schemaRule = actions ? (own(actions, action) ?? null) : null;
     const additionalRuleMaps = additionalRuleMapsFor(resource, context.additionalRuleSources);
-    const pinnedShape = context.pinnedRowShapes.get(at.hopPath);
     const reportAdditionalInvalid = context.onInvalidStoredRule
       ? (rule: ActionRule, error: Error) =>
           reportInvalidStoredRule(context, {
@@ -362,7 +463,7 @@ const reflectNamedAction = <R extends string>(
             ),
           )
         : rawAdditionalRules;
-    const rowRuleArms = rowShapes?.length
+    const rowRuleOutcomes = rowShapes?.length
       ? reflectRowRulesForAction(
           context,
           permix,
@@ -375,40 +476,50 @@ const reflectNamedAction = <R extends string>(
       : [];
     const entitlements = entitlementsForAction(context.schemaMap, permix, resource, action);
 
-    return orCondition([
-      directCondition,
-      reflectRule(context, permix, resource, schemaRule, at),
-      ...additionalRules.map((rule) => reflectRule(context, permix, resource, rule, at)),
-      ...rowRuleArms,
-      ...entitlements.map((entitlement) =>
-        reflectEntitlement(context, entitlement, resource, action, at),
-      ),
-    ]);
+    const outcomes: ReflectedOutcome[] = [
+      reflectRuleOutcome(context, permix, resource, schemaRule, at),
+      ...additionalRules.map((rule) => reflectRuleOutcome(context, permix, resource, rule, at)),
+      ...rowRuleOutcomes,
+      ...reflectEntitlements(context, entitlements, resource, action, at),
+    ];
+    let hitHopGuard = false;
+    const conditions: Condition[] = [directCondition];
+    for (const outcome of outcomes) {
+      if (outcome.hitHopGuard) hitHopGuard = true;
+      conditions.push(outcome.condition);
+    }
+
+    const condition = orCondition(conditions);
+    if (cacheKey !== null && !hitHopGuard) context.reflectedActions.set(cacheKey, condition);
+    return { condition, hitHopGuard };
   } finally {
     context.activeRecursion.delete(recursionKey);
     context.activeAtHop.delete(hopKey);
   }
 };
 
-export const reflectRule = <R extends string>(
+const reflectRuleOutcome = <R extends string>(
   context: ReflectionContext<R>,
   permix: PermixLike,
   resource: R,
   rule: ActionRule,
   at: Position,
-): Condition => {
-  if (permix.isSuperadmin?.()) return true;
-  if (rule === null || rule === false) return false;
-  if (rule === true) return true;
+): ReflectedOutcome => {
+  if (permix.isSuperadmin?.()) return { condition: true, hitHopGuard: false };
+  if (rule === null || rule === false) return { condition: false, hitHopGuard: false };
+  if (rule === true) return { condition: true, hitHopGuard: false };
   if (typeof rule === 'string') return reflectNamedAction(context, permix, resource, rule, at);
 
   if ('arrayOperator' in rule) {
-    if (at.under) return false;
+    if (at.under) return { condition: false, hitHopGuard: false };
     if (suppliedModelAt(context.schemaMap, pathSegments(rule.rel)[0] ?? ''))
-      return holdsOnSuppliedList(rule, suppliedRowFor(context, resource));
+      return {
+        condition: holdsOnSuppliedList(rule, suppliedRowFor(context, resource)),
+        hitHopGuard: false,
+      };
     const walked = walkListPath(context.schemaMap, resource, rule.rel);
-    if ('code' in walked) return false;
-    const itemCondition = reflectRule(
+    if ('code' in walked) return { condition: false, hitHopGuard: false };
+    const itemOutcome = reflectRuleOutcome(
       context,
       permix,
       walked.listRelation.resource as R,
@@ -418,11 +529,14 @@ export const reflectRule = <R extends string>(
         under: walked.under,
       },
     );
-    if (itemCondition === false) return false;
+    if (itemOutcome.condition === false) return itemOutcome;
     return {
-      field: rule.rel,
-      arrayOperator: ArrayOperator.any,
-      condition: scopeToCurrentElement(itemCondition),
+      condition: {
+        field: rule.rel,
+        arrayOperator: ArrayOperator.any,
+        condition: scopeToCurrentElement(itemOutcome.condition),
+      },
+      hitHopGuard: itemOutcome.hitHopGuard,
     };
   }
 
@@ -435,14 +549,14 @@ export const reflectRule = <R extends string>(
         rule.rel,
       ) !== null
     )
-      return false;
+      return { condition: false, hitHopGuard: false };
     const segments = rule.rel.split('.');
     let currentResource: R = resource;
     let currentUnder = at.under;
     for (const segment of segments) {
       const hop = bridgeHop(bridgesWalkedFromRecords(context.schemaMap), currentResource, segment);
       if (hop) {
-        if (currentUnder) return false;
+        if (currentUnder) return { condition: false, hitHopGuard: false };
         throw new ReflectionRefusal(
           'cross_source_bridge',
           locationOf(at, resource, rule.rel),
@@ -450,40 +564,69 @@ export const reflectRule = <R extends string>(
         );
       }
       const next = relationOf(context.schemaMap, currentResource, segment);
-      if (!next) return false;
+      if (!next) return { condition: false, hitHopGuard: false };
       if (currentUnder)
         currentUnder = { ...currentUnder, prefix: [...currentUnder.prefix, segment] };
       currentResource = next.resource;
     }
-    const targetCondition = reflectRule(context, permix, currentResource, rule.action, {
+    const targetOutcome = reflectRuleOutcome(context, permix, currentResource, rule.action, {
       hopPath: at.hopPath ? `${at.hopPath}.${rule.rel}` : rule.rel,
       under: currentUnder,
     });
-    if (targetCondition === false) return false;
+    if (targetOutcome.condition === false) return targetOutcome;
     const exists: Condition = { field: rule.rel, operator: Operator.exists };
-    if (targetCondition === true) return exists;
-    return andCondition([
-      exists,
-      prefixConditionFields(targetCondition, rule.rel, { paths: true }),
-    ]);
+    if (targetOutcome.condition === true)
+      return { condition: exists, hitHopGuard: targetOutcome.hitHopGuard };
+    return {
+      condition: andCondition([
+        exists,
+        prefixedConditionFor(context, targetOutcome.condition, rule.rel),
+      ]),
+      hitHopGuard: targetOutcome.hitHopGuard,
+    };
   }
 
   if ('rule' in rule) {
     const itemLenses = at.under ? lensesAtRow(context.schemaMap, resource, at.under) : undefined;
-    return reflectCondition(rule.rule, {
-      schemaMap: context.schemaMap,
-      knownRow: () => suppliedRowFor(context, resource),
-      path: locationOf(at, resource),
-      resource,
-      ...(itemLenses ? { itemLenses } : {}),
-    });
+    return {
+      condition: reflectCondition(rule.rule, {
+        schemaMap: context.schemaMap,
+        knownRow: () => suppliedRowFor(context, resource),
+        path: locationOf(at, resource),
+        resource,
+        ...(itemLenses ? { itemLenses } : {}),
+      }),
+      hitHopGuard: false,
+    };
   }
 
-  if ('any' in rule)
-    return orCondition(rule.any.map((child) => reflectRule(context, permix, resource, child, at)));
+  if ('any' in rule) {
+    let hitHopGuard = false;
+    const conditions = rule.any.map((child) => {
+      const outcome = reflectRuleOutcome(context, permix, resource, child, at);
+      if (outcome.hitHopGuard) hitHopGuard = true;
+      return outcome.condition;
+    });
+    return { condition: orCondition(conditions), hitHopGuard };
+  }
 
-  if ('all' in rule)
-    return andCondition(rule.all.map((child) => reflectRule(context, permix, resource, child, at)));
+  if ('all' in rule) {
+    let hitHopGuard = false;
+    const conditions = rule.all.map((child) => {
+      const outcome = reflectRuleOutcome(context, permix, resource, child, at);
+      if (outcome.hitHopGuard) hitHopGuard = true;
+      return outcome.condition;
+    });
+    return { condition: andCondition(conditions), hitHopGuard };
+  }
 
-  return false;
+  return { condition: false, hitHopGuard: false };
 };
+
+export const reflectRule = <R extends string>(
+  context: ReflectionContext<R>,
+  permix: PermixLike,
+  resource: R,
+  rule: ActionRule,
+  at: Position,
+): Condition => reflectRuleOutcome(context, permix, resource, rule, at).condition;

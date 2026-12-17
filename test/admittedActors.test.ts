@@ -1474,4 +1474,82 @@ describe('makeRebacAdmittedActors', () => {
       grant: { resource: 'db:Space', action: 'own', id: 's1' },
     });
   });
+
+  test('deduplicates nested requirements and applies absorption (A OR (A AND B) → A)', () => {
+    const space = { id: 's1', organizationId: 'o1', organization: { id: 'o1', slug: 'acme' } };
+    const contact = { id: 'c1', integrationId: 'int-42', spaceId: 's1', space };
+    const actorIsUser = {
+      rule: { field: 'actor:Acting.model', operator: Operator.equals, value: 'User' },
+    };
+
+    const result = admittedActors(
+      { resource: 'db:Contact', record: contact },
+      {
+        any: [
+          { rel: 'space', action: 'own' },
+          { all: [{ rel: 'space', action: 'own' }, actorIsUser] },
+          { all: [{ rel: 'space', action: 'own' }, actorIsUser] },
+        ],
+      },
+    );
+    // `{ rel: 'space', action: 'own' }` subsumes both `{ all: [..., actorIsUser] }` branches.
+    expect(result.requirement).toEqual({
+      grant: { resource: 'db:Space', action: 'own', id: 's1' },
+    });
+  });
+
+  test('nested requirement deduplication is immune to comma/paren delimiter collisions in IDs', () => {
+    const spaceA = {
+      id: 's1),all(G:a',
+      organizationId: 'o1',
+      organization: { id: 'o1', slug: 'acme' },
+    };
+    const contactA = { id: 'c1', spaceId: spaceA.id, space: spaceA };
+    const actorIsUser = {
+      rule: { field: 'actor:Acting.model', operator: Operator.equals, value: 'User' },
+    };
+    const actorIsToken = {
+      rule: { field: 'actor:Acting.model', operator: Operator.equals, value: 'Token' },
+    };
+
+    const result = admittedActors(
+      { resource: 'db:Contact', record: contactA },
+      {
+        any: [
+          { all: [{ rel: 'space', action: 'own' }, actorIsUser] },
+          { all: [{ rel: 'space', action: 'own' }, actorIsToken] },
+        ],
+      },
+    );
+    expect(result.requirement).toEqual({
+      any: [
+        {
+          all: [
+            { grant: { resource: 'db:Space', action: 'own', id: 's1),all(G:a' } },
+            {
+              rule: {
+                field: 'actor:Acting.model',
+                operator: Operator.equals,
+                value: 'User',
+                caseInsensitive: false,
+              },
+            },
+          ],
+        },
+        {
+          all: [
+            { grant: { resource: 'db:Space', action: 'own', id: 's1),all(G:a' } },
+            {
+              rule: {
+                field: 'actor:Acting.model',
+                operator: Operator.equals,
+                value: 'Token',
+                caseInsensitive: false,
+              },
+            },
+          ],
+        },
+      ],
+    });
+  });
 });
