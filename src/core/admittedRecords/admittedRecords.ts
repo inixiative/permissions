@@ -84,6 +84,7 @@ export const makeRebacAdmittedRecords = <R extends string = string>(
           whereKeys: new WeakMap(),
           activeRecursion: new Set(),
           activeAtHop: new Set(),
+          hopGuardHits: 0,
         },
         permix,
         subject.resource,
