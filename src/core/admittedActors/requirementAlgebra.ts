@@ -35,6 +35,7 @@ const grantKey = <R extends string>({ resource, action, id }: ActorGrant<R>): st
 const requirementKey = <R extends string>(
   item: ActorRequirement<R>,
   cache: WeakMap<object, string | null>,
+  conditionKeyCache: WeakMap<object, string | null>,
 ): string | null => {
   if (typeof item === 'boolean') return item ? 'B:1' : 'B:0';
   const cached = cache.get(item);
@@ -43,15 +44,15 @@ const requirementKey = <R extends string>(
   if ('grant' in item) {
     result = `G:${grantKey(item.grant)}`;
   } else if ('rule' in item) {
-    const ruleKey = losslessValueKey(item.rule, cache);
+    const ruleKey = losslessValueKey(item.rule, conditionKeyCache);
     result = ruleKey === null ? null : `R:${ruleKey}`;
   } else {
-    const op = 'any' in item ? 'any' : 'all';
-    const children = (item as Record<'any' | 'all', ActorRequirement<R>[]>)[op];
+    const kind = 'any' in item ? 'any' : 'all';
+    const children = (item as Record<'any' | 'all', ActorRequirement<R>[]>)[kind];
     const parts: string[] = [];
     let ok = true;
     for (const child of children) {
-      const childKey = requirementKey(child, cache);
+      const childKey = requirementKey(child, cache, conditionKeyCache);
       if (childKey === null) {
         ok = false;
         break;
@@ -60,7 +61,7 @@ const requirementKey = <R extends string>(
     }
     if (ok) {
       parts.sort();
-      result = JSON.stringify([op, ...parts]);
+      result = JSON.stringify([kind, ...parts]);
     } else {
       result = null;
     }
@@ -80,6 +81,7 @@ const foldRequirement = <R extends string>(
   const items: ActorRequirement<R>[] = [];
   const seenKeys = new Set<string>();
   const keyCache = new WeakMap<object, string | null>();
+  const conditionKeyCache = new WeakMap<object, string | null>();
   const rules: Condition[] = [];
 
   const push = (item: ActorRequirement<R>): boolean => {
@@ -94,7 +96,7 @@ const foldRequirement = <R extends string>(
       rules.push(item.rule);
       return false;
     }
-    const key = requirementKey(item, keyCache);
+    const key = requirementKey(item, keyCache, conditionKeyCache);
     if (key !== null) {
       if (seenKeys.has(key)) return false;
       seenKeys.add(key);
@@ -109,7 +111,7 @@ const foldRequirement = <R extends string>(
     if (combined === absorber) return absorber;
     if (combined !== identity) {
       const ruleItem: ActorRequirement<R> = { rule: combined };
-      const key = requirementKey(ruleItem, keyCache);
+      const key = requirementKey(ruleItem, keyCache, conditionKeyCache);
       if (key !== null) seenKeys.add(key);
       items.push(ruleItem);
     }
@@ -121,7 +123,7 @@ const foldRequirement = <R extends string>(
           if (typeof item !== 'object' || !(opposite in item)) return true;
           const children = (item as Record<'any' | 'all', ActorRequirement<R>[]>)[opposite];
           for (const child of children) {
-            const key = requirementKey(child, keyCache);
+            const key = requirementKey(child, keyCache, conditionKeyCache);
             if (key !== null && seenKeys.has(key)) return false;
           }
           return true;

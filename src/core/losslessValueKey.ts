@@ -17,15 +17,17 @@ export const losslessValueKey = (
   if (kind === 'bigint') return `bigint:${value.toString()}`;
   if (kind !== 'object') return null;
 
-  const obj = value as object;
+  const objectValue = value as object;
   if (cache) {
-    const cached = cache.get(obj);
+    const cached = cache.get(objectValue);
     if (cached !== undefined) return cached;
   }
 
   let result: string | null = null;
   if (value instanceof Date) {
-    result = Number.isNaN(value.getTime()) ? 'date:NaN' : `date:${value.toISOString()}`;
+    if (Reflect.ownKeys(value).length === 0) {
+      result = Number.isNaN(value.getTime()) ? 'date:NaN' : `date:${value.toISOString()}`;
+    }
   } else if (value instanceof RegExp) {
     let cleanRegExp = true;
     for (const key of Reflect.ownKeys(value)) {
@@ -58,8 +60,8 @@ export const losslessValueKey = (
       if (ok) result = `[${items.join(',')}]`;
     }
   } else {
-    const proto = Object.getPrototypeOf(value);
-    if (proto === Object.prototype || proto === null) {
+    const prototype = Object.getPrototypeOf(value);
+    if (prototype === Object.prototype || prototype === null) {
       const keys = Object.keys(value);
       if (Reflect.ownKeys(value).length === keys.length) {
         keys.sort();
@@ -83,6 +85,6 @@ export const losslessValueKey = (
     }
   }
 
-  if (cache) cache.set(obj, result);
+  if (cache) cache.set(objectValue, result);
   return result;
 };

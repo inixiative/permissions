@@ -380,10 +380,7 @@ const reflectNamedAction = <R extends string>(
     );
 
   const pinnedShape = context.pinnedRowShapes.get(at.hopPath);
-  // Only cache outside list-item lenses (`!at.under`): inside a list item, `whyRelationPathCannotBeWalked`
-  // truncates deeper branches by prefix depth, so a non-throwing deeper evaluation could mask a cycle
-  // that a shallower caller would reach. Outside list items, every completed non-guarded subtree is
-  // provably acyclic and independent of ancestor call stack.
+  // why: finite list-item lens depth can truncate before a cycle, making results depend on activeRecursion
   const cacheKey = at.under
     ? null
     : separatedKey(
@@ -392,10 +389,8 @@ const reflectNamedAction = <R extends string>(
         action,
         pinnedShape ? String(rowShapes?.indexOf(pinnedShape) ?? '') : '',
       );
-  if (cacheKey !== null) {
-    const cached = context.reflectedActions.get(cacheKey);
-    if (cached !== undefined) return cached;
-  }
+  const cached = cacheKey === null ? undefined : context.reflectedActions.get(cacheKey);
+  if (cached !== undefined) return cached;
 
   const guardHitsBefore = context.hopGuardHits;
   context.activeRecursion.add(recursionKey);

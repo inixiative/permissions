@@ -1415,7 +1415,7 @@ describe('makeRebacAdmittedRecords', () => {
     ).not.toBe(true);
   });
 
-  test('batches entitlements sharing (anchor.resource, anchor.path, owner, where) into one `in` leaf without colliding distinct RegExp wheres', async () => {
+  test('groups entitlements sharing (anchor.resource, anchor.path, owner, where) into one `in` leaf without colliding distinct RegExp wheres', async () => {
     const owner = createPermissions();
     await owner.setup({ resource: 'db:Space', actions: { own: true } });
 
@@ -1441,8 +1441,8 @@ describe('makeRebacAdmittedRecords', () => {
       { owner },
     );
 
-    const batched = admitted(holder, { resource: 'db:Document' }, 'read');
-    expect(JSON.stringify(batched)).toContain(
+    const grouped = admitted(holder, { resource: 'db:Document' }, 'read');
+    expect(JSON.stringify(grouped)).toContain(
       '"operator":"in","value":["space-1","space-2","space-3"]',
     );
 
@@ -1465,7 +1465,7 @@ describe('makeRebacAdmittedRecords', () => {
       ],
       { owner },
     );
-    const regexCond = admitted(regexHolder, { resource: 'db:Document' }, 'read');
+    const regexCondition = admitted(regexHolder, { resource: 'db:Document' }, 'read');
     const docSpace1Beta = {
       id: 'd1',
       title: 'beta-doc',
@@ -1478,11 +1478,11 @@ describe('makeRebacAdmittedRecords', () => {
       ownerKind: 'SPACE',
       space: { id: 'space-2' },
     };
-    expect(checkRule(regexCond, docSpace1Beta)).not.toBe(true);
-    expect(checkRule(regexCond, docSpace2Beta)).toBe(true);
+    expect(checkRule(regexCondition, docSpace1Beta)).not.toBe(true);
+    expect(checkRule(regexCondition, docSpace2Beta)).toBe(true);
   });
 
-  test('does not let poisoned entitlement wheres bypass assertPlainData via batching', async () => {
+  test('does not let poisoned entitlement wheres bypass assertPlainData via grouping', async () => {
     const owner = createPermissions();
     await owner.setup({ resource: 'db:Space', actions: { own: true } });
 
