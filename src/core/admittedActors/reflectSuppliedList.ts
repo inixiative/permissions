@@ -1,9 +1,7 @@
 import {
   ArrayOperator,
-  andCondition,
   type Condition,
   listFields,
-  orCondition,
   pathSegments,
   simplifyCondition,
 } from '@inixiative/json-rules';
@@ -63,19 +61,19 @@ export const reflectSuppliedList = <R extends string>(
       });
     }
     if ('any' in child)
-      return orCondition(
-        child.any.map((branch, index) => reflectItem(branch, `${path}.any[${index}]`)),
-      );
+      return {
+        any: child.any.map((branch, index) => reflectItem(branch, `${path}.any[${index}]`)),
+      };
     if ('all' in child)
-      return andCondition(
-        child.all.map((branch, index) => reflectItem(branch, `${path}.all[${index}]`)),
-      );
+      return {
+        all: child.all.map((branch, index) => reflectItem(branch, `${path}.all[${index}]`)),
+      };
     return false;
   };
 
-  const rawItemCondition = reflectItem(rule.condition, `${resource}.${rule.rel}`);
+  const reflectedItemCondition = reflectItem(rule.condition, `${resource}.${rule.rel}`);
   if (allGiven) return 'given';
-  const itemCondition = simplifyCondition(rawItemCondition);
+  const itemCondition = simplifyCondition(reflectedItemCondition);
   if (itemCondition === false) return false;
   return {
     rule: {

@@ -1606,7 +1606,7 @@ describe('makeRebacAdmittedRecords', () => {
     expect((caught as ReflectionRefusal).code).toBe('cycle');
   });
 
-  test('simplifies reflected conditions via json-rules simplifyCondition (drops redundant exists, merges membership, folds contradictions)', () => {
+  test('simplifies reflected conditions via json-rules simplifyCondition (drops redundant exists, merges membership, collapses contradictions, tightens intervals)', () => {
     const permix = createPermissions();
     permix.setup([
       { resource: 'db:Space', id: 's1', actions: { own: true } },
@@ -1622,7 +1622,7 @@ describe('makeRebacAdmittedRecords', () => {
       caseInsensitive: false,
     });
 
-    // Disjoint `any` equalities on one field merge into a single `in` predicate.
+    // Disjoint `any` equalities on one field merge into a single `in` condition.
     const merged = admitted(
       permix,
       { resource: 'db:Document' },
@@ -1686,14 +1686,27 @@ describe('makeRebacAdmittedRecords', () => {
       {
         all: [
           { rule: { field: 'score', operator: Operator.greaterThanEquals, value: 10 } },
-          { rule: { field: 'score', operator: Operator.in, value: [5, 10, 20] } },
+          { rule: { field: 'score', operator: Operator.lessThanEquals, value: 20 } },
         ],
       },
     );
     expect(tightenedInterval).toEqual({
       field: 'score',
-      operator: Operator.in,
+      operator: Operator.between,
       value: [10, 20],
+    });
+
+    // Scalar equality keeps `caseInsensitive: false` so enum/Json comparisons stay exact under ambient globals.
+    const exactNumeric = admitted(
+      permix,
+      { resource: 'db:Document' },
+      { rule: { field: 'score', operator: Operator.equals, value: 10 } },
+    );
+    expect(exactNumeric).toEqual({
+      field: 'score',
+      operator: Operator.equals,
+      value: 10,
+      caseInsensitive: false,
     });
 
     const impossibleList = admitted(

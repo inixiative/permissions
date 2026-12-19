@@ -1,10 +1,5 @@
 import { separatedKey } from '@inixiative/field-map';
-import {
-  andCondition,
-  type Condition,
-  orCondition,
-  simplifyCondition,
-} from '@inixiative/json-rules';
+import { type Condition, simplifyCondition } from '@inixiative/json-rules';
 import { type Algebra, booleanAlgebra } from '../algebra';
 import { canonicalKey } from '../canonicalKey';
 
@@ -112,7 +107,6 @@ const foldRequirement = <R extends string>(
   const absorber = kind === 'any';
   const identity = !absorber;
   const opposite = kind === 'any' ? 'all' : 'any';
-  const combineRules = kind === 'any' ? orCondition : andCondition;
   const items: ActorRequirement<R>[] = [];
   const seenKeys = new Set<string>();
   const caches: KeyCaches = { requirements: new WeakMap(), conditions: new WeakMap() };
@@ -141,7 +135,10 @@ const foldRequirement = <R extends string>(
 
   for (const branch of branches) if (push(branch())) return absorber;
   if (rules.length) {
-    const combined = simplifyCondition(combineRules(rules));
+    const combined =
+      rules.length === 1
+        ? (rules[0] as Condition)
+        : simplifyCondition(kind === 'any' ? { any: rules } : { all: rules });
     if (combined === absorber) return absorber;
     if (combined !== identity) {
       const ruleItem: ActorRequirement<R> = { rule: combined };

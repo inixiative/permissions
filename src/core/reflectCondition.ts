@@ -86,16 +86,6 @@ const assertPlainData = (value: unknown, path: string): void => {
   }
 };
 
-const isNumericLiteral = (value: unknown): boolean =>
-  typeof value === 'number' && Number.isFinite(value);
-
-const isNumericLiteralOperand = (node: ConditionNode): boolean => {
-  if (!('value' in node) || 'path' in node || 'bind' in node || node.coerceType === 'String')
-    return false;
-  if (isNumericLiteral(node.value)) return true;
-  return Array.isArray(node.value) && node.value.length > 0 && node.value.every(isNumericLiteral);
-};
-
 const stampExactStrings = (node: ConditionNode): ConditionNode => {
   const operator = node.operator as Operator;
   const valueShape = getValueShape(operator, 'field');
@@ -107,7 +97,6 @@ const stampExactStrings = (node: ConditionNode): ConditionNode => {
     return node;
   }
   if (operator === Operator.equals && 'value' in node && node.value === null) return node;
-  if (valueShape !== ValueShape.string && isNumericLiteralOperand(node)) return node;
   return {
     ...node,
     caseInsensitive: (node.caseInsensitive as boolean | undefined) ?? false,
