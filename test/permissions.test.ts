@@ -1,8 +1,8 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  applyPermissions,
   type BuiltOwners,
   createPermissions,
-  installPermissions,
   type Permissions,
   permixOf,
   type Row,
@@ -43,7 +43,7 @@ describe('permissions as data', () => {
     expect(await can(orgOwner, 'db:space', s1, 'manage')).toBe(true);
   });
 
-  test('a group with an owner installs its entries as entitlements backed by that permissions', async () => {
+  test('a group with an owner applies its entries as entitlements backed by that permissions', async () => {
     const table: Permissions = [
       {
         entries: [
@@ -97,17 +97,17 @@ describe('permissions as data', () => {
     expect(await can(holder, 'db:space', s2, 'read')).toBe(true);
   });
 
-  test('installPermissions adds to a permix the app already holds', async () => {
+  test('applyPermissions adds to a permix the app already holds', async () => {
     const permix = createPermissions();
     await permix.setup({ resource: 'db:organization', id: 'o2', actions: { read: true } });
-    await installPermissions(permix, orgOwner);
+    await applyPermissions(permix, orgOwner);
     expect(permix.check('db:organization', 'read', 'o2')).toBe(true);
     expect(permix.check('db:organization', 'own', 'o1')).toBe(true);
   });
 
-  test('installPermissions and permixOf agree', async () => {
+  test('applyPermissions and permixOf agree', async () => {
     const permix = createPermissions();
-    await installPermissions(permix, orgOwner);
+    await applyPermissions(permix, orgOwner);
     expect((await permixOf(orgOwner)).getJSON()).toEqual(permix.getJSON());
   });
 
@@ -138,7 +138,7 @@ describe('permissions as data', () => {
       },
     ];
     await expect(Promise.all([permixOf(a, shared), permixOf(b, shared)])).rejects.toThrow(
-      /concurrent/i,
+      /concurrent applyPermissions\/permixOf/i,
     );
     const pA = await permixOf(a, shared);
     const pB = await permixOf(b, shared);

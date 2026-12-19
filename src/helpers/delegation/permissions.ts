@@ -13,10 +13,10 @@ export type Permissions<Action extends string = string> = {
 const building = Symbol('building');
 const activeBuiltOwnerMaps = new WeakSet<BuiltOwners>();
 
-/** Owners built in one install or sequential batch, by the `Permissions` object they were built from. */
+/** Owners built in one apply or sequential batch, by the `Permissions` object they were built from. */
 export type BuiltOwners = Map<Permissions, PermixLike | typeof building>;
 
-const installPermissionGroups = async <Action extends string>(
+const applyPermissionGroups = async <Action extends string>(
   permix: Permix<Action>,
   permissions: Permissions<Action>,
   built: BuiltOwners,
@@ -28,7 +28,7 @@ const installPermissionGroups = async <Action extends string>(
       await permix.setup(entries);
       continue;
     }
-    const builtOwner = await installOwner(owner, built, addedOwners);
+    const builtOwner = await applyOwner(owner, built, addedOwners);
     if (builtOwner.openCycles) {
       if (!openCycles) openCycles = builtOwner.openCycles;
       else for (const ancestor of builtOwner.openCycles) openCycles.add(ancestor);
@@ -38,7 +38,7 @@ const installPermissionGroups = async <Action extends string>(
   return openCycles;
 };
 
-const installOwner = async (
+const applyOwner = async (
   owner: Permissions,
   built: BuiltOwners,
   addedOwners: Permissions[],
@@ -49,7 +49,7 @@ const installOwner = async (
   built.set(owner, building);
   addedOwners.push(owner);
   const permix = createPermissions();
-  const openCycles = await installPermissionGroups(permix, owner, built, addedOwners);
+  const openCycles = await applyPermissionGroups(permix, owner, built, addedOwners);
   const closedHere = openCycles?.delete(owner) ?? false;
   // Don't cache `owner` when it sits on a cycle (either closing one here or still depending on an
   // ancestor's `building` stub); callers strictly above a closed cycle see `openCycles` empty and
@@ -60,27 +60,27 @@ const installOwner = async (
 };
 
 /**
- * Installs each group. An owner reached more than once (two delegates of one owner, the two sides
- * of a diamond) is built once per install when it is the same `Permissions` object, so a chain
+ * Applies each group. An owner reached more than once (two delegates of one owner, the two sides
+ * of a diamond) is built once per apply when it is the same `Permissions` object, so a chain
  * reached along many paths is never rebuilt per path. An owner reached again while it is still
  * being built is a cycle in the data: that edge backs nothing, and cyclic builds are not cached
  * into `built` (while acyclic owners above a closed cycle still cache). A shared `BuiltOwners` map
- * may be reused across sequential installs in one batch, never across concurrent calls.
+ * may be reused across sequential applies in one batch, never across concurrent calls.
  */
-export const installPermissions = async <Action extends string>(
+export const applyPermissions = async <Action extends string>(
   permix: Permix<Action>,
   permissions: Permissions<Action>,
   built: BuiltOwners = new Map(),
 ): Promise<void> => {
   if (activeBuiltOwnerMaps.has(built)) {
     throw new Error(
-      'BuiltOwners map cannot be shared across concurrent installPermissions/permixOf calls: build owners sequentially within a batch',
+      'BuiltOwners map cannot be shared across concurrent applyPermissions/permixOf calls: build owners sequentially within a batch',
     );
   }
   activeBuiltOwnerMaps.add(built);
   const addedOwners: Permissions[] = [];
   try {
-    await installPermissionGroups(permix, permissions, built, addedOwners);
+    await applyPermissionGroups(permix, permissions, built, addedOwners);
   } catch (error) {
     for (const owner of addedOwners) built.delete(owner);
     throw error;
@@ -94,6 +94,6 @@ export const permixOf = async <Action extends string = string>(
   built: BuiltOwners = new Map(),
 ): Promise<Permix<Action>> => {
   const permix = createPermissions<Action>();
-  await installPermissions(permix, permissions, built);
+  await applyPermissions(permix, permissions, built);
   return permix;
 };
