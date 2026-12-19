@@ -1,3 +1,8 @@
+## 1.3.0 — `orActionRules` and `ruleFieldEqualsValue`
+
+- **`orActionRules(rules)`**: combines `ActionRule`s with disjunction (`any`), dropping `undefined`/`null`/`false`, absorbing `true`, and flattening plain nested `{ any }` groups (`null` when empty).
+- **`ruleFieldEqualsValue(field, value)`**: matches a field against a literal non-null `string | number | boolean` value beside `ruleFieldEqualsPath`.
+
 ## 1.2.0 — optimize reflection, anchor indexing, and `applyPermissions` rename (Breaking; `@inixiative/json-rules@^4.13.0`)
 
 - **Breaking: `installPermissions` renamed to `applyPermissions(permix, permissions, built?)`** (no compatibility alias; `permixOf`, `setup`, and `replace` are unchanged).

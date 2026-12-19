@@ -37,6 +37,14 @@ export const ruleFieldEqualsPath = (field: string, path: string): ActionRule => 
   rule: { all: [exists(field), { field, operator: Operator.equals, path }] },
 });
 
+/** `field` equals a literal non-null value; a literal fails on a missing value on its own, so it holds no `exists`. */
+export const ruleFieldEqualsValue = (
+  field: string,
+  value: string | number | boolean,
+): ActionRule => ({
+  rule: { field, operator: Operator.equals, value },
+});
+
 /**
  * The rule builders, each reading its kinds and their relations from the three tables it is given so no app restates
  * them. A side is a resource (`fieldMaps`) and its polymorphic axis (`polymorphismRegistries`), or a supplied

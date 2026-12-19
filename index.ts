@@ -10,6 +10,7 @@ export {
   type KindRules,
   makeKindRules,
   ruleFieldEqualsPath,
+  ruleFieldEqualsValue,
 } from './src/core/kindRules';
 export {
   type LensesAtRow,
@@ -18,6 +19,7 @@ export {
   type PositionUnderListItem,
   whyEntitlementWhereLeavesLens,
 } from './src/core/lens';
+export { orActionRules } from './src/core/orActionRules';
 export {
   type ActionState,
   createPermissions,
