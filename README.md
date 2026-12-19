@@ -18,10 +18,10 @@ actors who meet the requirement, then batch-loads distinct candidate holders. Ch
 remaining holder on the original document with their own actor data before including them.
 Include superadmins separately.
 
-## One document, two ways in
+## Scope a document grant with an anchor
 
-Suppose you want to share the documents you can read in organization `o1` with Alice.
-In this [entitlement](#entitlements), the **anchor** sets the scope and the action applies to the document.
+This [entitlement](#entitlements) lets Alice read documents you can read in organization
+`o1`. The **anchor** sets the scope. The action applies to each document.
 
 ```json
 {
@@ -32,13 +32,11 @@ In this [entitlement](#entitlements), the **anchor** sets the scope and the acti
 }
 ```
 
-This grant alone gives Alice no right to read the space or organization. To share one space's
-documents, anchor at the space with `path: "space"`. To share just one document, anchor at
-the document itself and omit `path`.
+The engine follows `space.organization` from the document to check that it reaches `o1`.
+The grant gives Alice no access to the space or organization itself. To scope the grant
+to one space, anchor at that space with `path: "space"`. For one document, anchor at
+the document and omit `path`.
 
-Now another person shares `d1` with Alice using a second entitlement anchored at the document
-itself. Move it to a space in another organization and the `org-share` path disappears.
-Alice can still read `d1` through the individual share **if its grantor can still read it**.
 The engine checks each grantor's current authority at every link in a delegation chain.
 
 ## Rules as data
