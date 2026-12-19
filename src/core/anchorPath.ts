@@ -49,6 +49,37 @@ export const rowsAlongAnchorPath = <R extends string>(
   return steps;
 };
 
+export type ReachedAnchor = { resource: string; id: string };
+
+/**
+ * The `(resource, id)` anchor reached from `row` along `path` (`''` for self), enforcing
+ * polymorphic `kinds`, `under` lenses, and `field`; or `null` when unreachable.
+ */
+export const anchorAtPath = <R extends string>(
+  schemaMap: ResolvedSchemaMap<R>,
+  resource: R,
+  row: Row,
+  path: string,
+  field = idField(),
+  under?: PositionUnderListItem,
+): ReachedAnchor | null => {
+  if (path === '') {
+    const selfId = recordId(row, field);
+    return selfId === undefined ? null : { resource, id: selfId };
+  }
+  if (
+    under &&
+    whyRelationPathCannotBeWalked(schemaMap, lensesAtRow(schemaMap, resource, under), path) !== null
+  ) {
+    return null;
+  }
+  const segments = path.split('.');
+  const end = rowsAlongAnchorPath(schemaMap, resource, row, segments, true)[segments.length];
+  if (!end) return null;
+  const endId = recordId(end.row, field);
+  return endId === undefined ? null : { resource: end.resource, id: endId };
+};
+
 /** The row `anchor` names, when `row`'s path along `anchor.path` reaches it (with `kinds`, each step one its relation admits); else undefined. */
 export const anchorRowReachedFrom = <R extends string>(
   schemaMap: ResolvedSchemaMap,

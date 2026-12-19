@@ -67,6 +67,97 @@ const validate = (entry: PermissionEntry, owner: PermixLike | undefined): void =
 
 export type InstalledGrants = 'opaque' | 'callback' | 'all' | string[];
 
+export type AnchorSlot = Entitlement | Entitlement[];
+
+export type EntitlementBucketIndex = {
+  /** `path ('' for self) → anchor.resource → anchor.id → Entitlement | Entitlement[]` (in setup order). */
+  byPath: ReadonlyMap<string, ReadonlyMap<string, ReadonlyMap<string, AnchorSlot>>>;
+  /** Insertion index per entry, populated only when `byPath.size > 1` so multi-path hits preserve setup order. */
+  orderByEntry?: ReadonlyMap<Entitlement, number>;
+};
+
+type EntitlementBucket = {
+  entries: Entitlement[];
+  index?: EntitlementBucketIndex;
+};
+
+const buildBucketIndex = (entries: readonly Entitlement[]): EntitlementBucketIndex => {
+  const byPath = new Map<string, Map<string, Map<string, AnchorSlot>>>();
+  let lastPath: string | undefined;
+  let lastByResource: Map<string, Map<string, AnchorSlot>> | undefined;
+  let lastAnchorResource: string | undefined;
+  let lastById: Map<string, AnchorSlot> | undefined;
+
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] as Entitlement;
+    const { anchor } = entry;
+    const path = anchor.path ?? '';
+    let byResource: Map<string, Map<string, AnchorSlot>>;
+    if (path === lastPath && lastByResource) {
+      byResource = lastByResource;
+    } else {
+      let existingResourceMap = byPath.get(path);
+      if (!existingResourceMap) {
+        existingResourceMap = new Map();
+        byPath.set(path, existingResourceMap);
+      }
+      byResource = existingResourceMap;
+      lastPath = path;
+      lastByResource = byResource;
+      lastAnchorResource = undefined;
+      lastById = undefined;
+    }
+
+    let byId: Map<string, AnchorSlot>;
+    if (anchor.resource === lastAnchorResource && lastById) {
+      byId = lastById;
+    } else {
+      let existingIdMap = byResource.get(anchor.resource);
+      if (!existingIdMap) {
+        existingIdMap = new Map();
+        byResource.set(anchor.resource, existingIdMap);
+      }
+      byId = existingIdMap;
+      lastAnchorResource = anchor.resource;
+      lastById = byId;
+    }
+
+    const existing = byId.get(anchor.id);
+    if (existing === undefined) {
+      byId.set(anchor.id, entry);
+    } else if (Array.isArray(existing)) {
+      existing.push(entry);
+    } else {
+      byId.set(anchor.id, [existing, entry]);
+    }
+  }
+
+  if (byPath.size <= 1) return { byPath };
+  const orderByEntry = new Map<Entitlement, number>();
+  for (let i = 0; i < entries.length; i++) orderByEntry.set(entries[i] as Entitlement, i);
+  return { byPath, orderByEntry };
+};
+
+const entitlementBucketReaders = new WeakMap<
+  object,
+  (resource: string, action: string) => EntitlementBucketIndex | null
+>();
+
+/**
+ * Look up the lazy anchor index for `(resource, action)` on a `createPermissions()` table:
+ * - `undefined`: generic `PermixLike` (caller falls back to `permix.entitlements`)
+ * - `null`: empty bucket on this `createPermissions()` table
+ * - `EntitlementBucketIndex`: indexed entries for this bucket.
+ */
+export const entitlementBucketIndexOf = (
+  permix: PermixLike,
+  resource: string,
+  action: string,
+): EntitlementBucketIndex | null | undefined => {
+  const reader = entitlementBucketReaders.get(originOf(permix));
+  return reader ? reader(resource, action) : undefined;
+};
+
 const grantReaders = new WeakMap<object, (resource: string, action: string) => InstalledGrants>();
 
 /** Inspect the grants installed on a permix created by `createPermissions` without invoking callbacks. */
@@ -109,7 +200,7 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
   let isSuperadmin = false;
   let accumulated: PermissionState = {};
   const idGrants = new Map<string, Set<string>>();
-  let entitlements = new Map<string, Entitlement[]>();
+  let entitlements = new Map<string, EntitlementBucket>();
   let granted = new Map<string, EntitlementEntry[]>();
 
   const handle: Permix<Action> = {
@@ -159,9 +250,13 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           for (const [action, value] of Object.entries(actions)) {
             if (value !== true) continue;
             const key = separatedKey(resource, action);
-            const list = entitlements.get(key);
-            if (list) list.push(held);
-            else entitlements.set(key, [held]);
+            const bucket = entitlements.get(key);
+            if (bucket) {
+              bucket.entries.push(held);
+              bucket.index = undefined;
+            } else {
+              entitlements.set(key, { entries: [held] });
+            }
           }
           continue;
         }
@@ -182,7 +277,7 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
       await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
     },
     entitlements: (resource, action) => [
-      ...(entitlements.get(separatedKey(resource, action)) ?? []),
+      ...(entitlements.get(separatedKey(resource, action))?.entries ?? []),
     ],
     setSuperadmin: (value) => {
       isSuperadmin = value;
@@ -190,6 +285,13 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     isSuperadmin: () => isSuperadmin,
     getJSON: () => permix.dehydrate() as Record<string, Record<string, boolean>>,
   };
+
+  entitlementBucketReaders.set(handle, (resource, action) => {
+    const bucket = entitlements.get(separatedKey(resource, action));
+    if (!bucket) return null;
+    bucket.index ??= buildBucketIndex(bucket.entries);
+    return bucket.index;
+  });
 
   grantReaders.set(handle, (resource, action) => {
     if (isSuperadmin) return 'all';
