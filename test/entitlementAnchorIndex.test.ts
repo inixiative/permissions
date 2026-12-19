@@ -303,14 +303,19 @@ describe('entitlement anchor index', () => {
       check(asGenericPermix(holder), { resource: 'db:Document', record: baseDocument }, 'read'),
     ).toBe(true);
 
-    // Prototype-inherited anchor fields remain intact when snapshotted and deduplicate cleanly
+    // Prototype-inherited anchor and entry fields remain intact when snapshotted and deduplicate cleanly
     const prototypeHolder = createPermissions();
     const prototypeAnchor = Object.create({
       resource: 'db:Document',
       id: 'd1',
     }) as EntitlementEntry['anchor'];
-    await prototypeHolder.setup(documentEntry(prototypeAnchor), { owner });
-    await prototypeHolder.setup(documentEntry(prototypeAnchor), { owner });
+    const prototypeEntry = Object.create(documentEntry(prototypeAnchor)) as EntitlementEntry;
+    await prototypeHolder.setup(prototypeEntry, { owner });
+    await prototypeHolder.setup(prototypeEntry, { owner });
+    await prototypeHolder.setup(
+      documentEntry({ resource: 'db:Document', id: 'd1', path: undefined }),
+      { owner },
+    );
     expect(prototypeHolder.entitlements('db:Document', 'read')).toHaveLength(1);
     expect(check(prototypeHolder, { resource: 'db:Document', record: baseDocument }, 'read')).toBe(
       true,

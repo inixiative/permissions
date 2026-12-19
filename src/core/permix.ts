@@ -195,12 +195,18 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           const { resource, anchor, where, actions, ref, grantsBelow } = entry;
           const owner = options?.owner as PermixLike;
           const snapshottedAnchor: Anchor = {
-            ...anchor,
             resource: anchor.resource,
             id: anchor.id,
             ...(anchor.path === undefined ? {} : { path: anchor.path }),
           };
-          const snapshottedEntry: EntitlementEntry = { ...entry, anchor: snapshottedAnchor };
+          const snapshottedEntry: EntitlementEntry = {
+            resource,
+            anchor: snapshottedAnchor,
+            actions,
+            ...(where === undefined ? {} : { where }),
+            ...(ref === undefined ? {} : { ref }),
+            ...(grantsBelow === true ? { grantsBelow } : {}),
+          };
           // Two rows alike but for their ref are two rows.
           const same = separatedKey(
             String(permixId(owner)),

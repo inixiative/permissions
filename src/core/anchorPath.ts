@@ -81,19 +81,6 @@ export const anchorAtPath = <R extends string>(
   return endId === undefined ? null : { resource: end.resource, id: endId };
 };
 
-/** The row `anchor` names, when `row`'s path along `anchor.path` reaches it; else undefined. */
-export const anchorRowReachedFrom = <R extends string>(
-  schemaMap: ResolvedSchemaMap<R>,
-  resource: R,
-  row: Row,
-  anchor: Anchor,
-): Row | undefined => {
-  const end = reachedRowAtPath(schemaMap, resource, row, anchor.path, false);
-  return end?.resource === anchor.resource && recordId(end.row, idField()) === anchor.id
-    ? end.row
-    : undefined;
-};
-
 /** The hydrated rows above the records a granted entry reaches, by object; a self-anchored entry's own anchor left out. */
 export const rowsAbove = <R extends string>(
   schemaMap: ResolvedSchemaMap,
@@ -101,13 +88,16 @@ export const rowsAbove = <R extends string>(
   pseudoRecord: Row,
 ): ReadonlySet<Row> => {
   const rows = new Set<Row>();
-  const anchorRow = anchorRowReachedFrom(
+  const end = reachedRowAtPath(
     schemaMap,
     entry.resource as R,
     pseudoRecord,
-    entry.anchor,
+    entry.anchor.path,
+    false,
   );
-  if (!anchorRow) return rows;
+  if (end?.resource !== entry.anchor.resource || recordId(end.row, idField()) !== entry.anchor.id)
+    return rows;
+  const anchorRow = end.row;
   const climb = (current: R, row: Row) => {
     if (rows.has(row)) return;
     rows.add(row);

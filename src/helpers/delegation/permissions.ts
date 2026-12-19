@@ -29,7 +29,7 @@ const installPermissionGroups = async <Action extends string>(
       continue;
     }
     const builtOwner = await installOwner(owner, built, addedOwners);
-    if (builtOwner.openCycles?.size) {
+    if (builtOwner.openCycles) {
       if (!openCycles) openCycles = builtOwner.openCycles;
       else for (const ancestor of builtOwner.openCycles) openCycles.add(ancestor);
     }
