@@ -10,35 +10,23 @@ One check, over your own data, that covers:
 - **RuBAC:** rules as data: every condition is a serializable [`@inixiative/json-rules`](https://github.com/inixiative/json-rules) rule, positive by design (`validateActionRule` refuses the rest), the same AST everywhere it appears.
 - **Delegation (entitlements):** attenuated grants a holder passes on (copied, narrowed, lowered, never widened), each re-checked live at every link of its chain and at every tenant boundary it crosses.
 
-It decides on your own records: the checks walk them through the one schema map you pass (your models' relations and foreign keys as [`@inixiative/field-map`](https://github.com/inixiative/field-map) maps, the polymorphic models' kinds, and the rules), reached through a `loadMany` you provide. There is no separate authorization store and no relationship tuples to sync. Nothing in it imports a database layer: the `makeHydrator` helper walks your field map layer by layer and calls your `loadMany`, which is also where caching goes. The core is small enough to read, and it depends only on json-rules, field-map and lodash-es; the optional helpers for delegation and hydration sit outside it. MIT licensed.
-
-Everything you configure it with is plain JSON: the schema's rules, role grants, entitlements, `Permissions`. So
-they can live in your database, be composed like any other data, and be authored at runtime. A
-tenant can manage its own rules and roles instead of you writing one per tenant, and nothing is a
-config file shipped on deploy. `validateActionRule` checks a stored rule before you persist it.
-
 ## Why this one
 
-- **No second store.** A check reads the records you already have. There is no authorization service to run, no relationship tuples to dual-write, no consistency tokens, nothing to reconcile, so nothing drifts.
-- **Rules are data, down to one record.** The schema, role grants, entitlements and per-record rules are all JSON. A tenant can write a rule on one of its own records, validated before it is saved, and it can only widen access. Policy grows per tenant instead of being one global document someone else has to edit.
-- **Delegation that stays honest.** Every entitlement is backed by whoever granted it. Every check asks again whether that grantor still allows the action on that record, up the whole chain and across tenant boundaries. Demote anyone in the chain and what they handed on stops on the next request, with nothing to clean up.
-- **Granting is checked by the same rules.** A role hands on only what it could do itself on every record the grant reaches; a held entitlement is handed on as a copy or a narrowing, while its granter still holds the action at that anchor. No separate admin policy to keep in step.
-- **Change the rules, not the data.** What an action means and what implies what are read at check time, so changing them never means migrating or re-checking stored grants.
-- **Positive by design.** No deny rules: you narrow by composing a stricter rule (`all`), so there is no deny-versus-allow conflict, and a validated rule never passes because something wasn't loaded.
-- **Small enough to read.** A compact core that runs in your process, with json-rules and lodash-es as its only dependencies.
+**A tenant can change a rule on one record without a deploy.** You can store schema rules,
+role grants, entitlements and row rules as JSON. Use `makeRebacCheck` to authorize
+the edit on the record, then validate the proposed rule with `validateActionRule` before saving it.
+A row rule adds a way to get access. It cannot override an existing grant with a deny.
 
-| | This library | SpiceDB, OpenFGA, Permify | Cedar / AVP | Oso Cloud | Cerbos | OPA |
-|---|---|---|---|---|---|---|
-| Decides on your own rows, no second store | Yes | No, tuple store you sync | Entities passed per request | Fact store you sync | Attributes passed per request | Data pushed to it |
-| Rules are JSON data | Yes | DSL (OpenFGA's model is JSON) | DSL (JSON form exists) | Polar | YAML | Rego |
-| A tenant writes a rule on one record | Yes, can only widen | Parameters per tuple; logic is global | Template-linked policies | Facts per record; logic is global | No | Not built in |
-| Delegation re-checked against its grantor at every use | Yes | No | No | No | No | Not built in |
-| Grant-time check from the same rules | Yes | No | No | No | n/a | No |
-| Lists "what can I read" as a query | Yes (`makeRebacAdmittedRecords` → `toPrisma` / `toWhereSql`) | Id lists | Experimental | Yes | Yes | Partial evaluation |
-| Runs in your process | Yes | No | Cedar yes, AVP hosted | No | Service or sidecar | Sidecar or library |
-| Size | A small library you can read | Service | Library and service | Service | Service or sidecar | Sidecar or library |
+**The same rules answer three questions.**
 
-The full comparison, with sources for every cell and where the others are ahead: [COMPARISON.md](./COMPARISON.md).
+- **Can Alice read this document?** The check built by `makeRebacCheck` evaluates the record, including each grantor’s current authority along a delegated path.
+- **Which documents can Alice read?** The [record reflector](#querying-what-can-i-read-makerebacadmittedrecords) produces a condition you can compile into a database filter for supported rules. A superadmin gets `true`.
+- **Who can read this document?** The [actor reflector](#querying-who-can-read-this-record-makerebacadmittedactors) gives an `ActorRequirement` plus entitlement candidates. Your app finds the actors, confirms delegated access on the original document and includes superadmins separately.
+
+Checks run in your process over your own records. The optional hydrator batches related rows
+through your `loadMany`. There is no second authorization store to keep in sync.
+
+[Compare authorization systems](./COMPARISON.md) for a worked example and a sourced feature table. MIT licensed.
 
 ## Core and helpers
 
@@ -240,7 +228,8 @@ const condition = admittedRecords(
   },
   'read',
 );
-const { where } = toPrisma(condition, { map: dbFieldMap, model: 'Contact' });
+const plan = toPrisma(condition, { map: dbFieldMap, model: 'Contact' });
+const where = await executePrismaPlan(plan, prisma);
 ```
 
 The reflected condition is exact: on every hydrated record of `subject.resource`, `check(condition, record)`
@@ -293,15 +282,16 @@ const { requirement, entitlementCandidates } = admittedActors(
   'read',
 );
 
-// 1. Static path: invert your app's permix builders over `requirement` (e.g. one Prisma query).
-const staticUsers = await usersMatchingRequirement(requirement);
-
-// 2. Entitlement path: fetch matching entitlement rows for (resource, action ∈ actions, anchor ∈ anchors),
-//    map them to their holders, and confirm each holder at the root with `makeRebacCheck`.
+// Both queries belong to the app. Batch-load a permix for each distinct holder.
+const matches = await usersMatchingRequirement(requirement);
+const users = new Map(matches.map((user) => [user.id, user] as const));
 const holders = await usersHoldingEntitlements(entitlementCandidates);
-const entitledUsers = holders.filter((user) =>
-  check(permixOf(user), subjectFor(user, record), 'read'),
-);
+const check = makeRebacCheck(schemaMap);
+for (const { user, permix } of holders) {
+  if (!users.has(user.id) && check(permix, subjectFor(user, record), 'read')) {
+    users.set(user.id, user);
+  }
+}
 ```
 
 - **Reuse of the engine walk:** Runs `evaluate` with a requirement algebra and leaf hooks — relation
