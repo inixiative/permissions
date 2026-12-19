@@ -19,7 +19,7 @@ what.
 | reflect | `makeRebacAdmittedActors` | Build the reverse reflector: given a hydrated `subject` (with optional partial supplied `bridgeData`, e.g. `actor:Clock` or `actor:Acting`) and an action or rule, returns `{ requirement, entitlementCandidates }` — the exact entitlement-free `ActorRequirement` over non-superadmin `permix` grants and omitted supplied models, plus a flat superset of entitlement candidates whose matching rows' holders are confirmed at the root via `makeRebacCheck`. |
 | check a grant | `makeCanGrantEntitlement` | Build the grant check: may this writer hand out this entitlement on one pseudo record. |
 | install | `createPermissions` | Create a permix: the installed form of one holder's grants and entitlements that a check reads. |
-| apply | `applyPermissions`, `permixOf` | Apply a `Permissions` value (groups of entries, each backed by its owner) to a permix; build the permix of one group. |
+| apply | `applyPermissions`, `permixOf` | Apply a `Permissions` value (groups of entries, each backed by its owner) onto an existing permix; build a fresh permix from all groups. |
 | delegate | `delegate` | The entries a token or integration acts from: its owner's in full, capped at a ceiling, or its own entitlements. |
 | cap | `capAtRole` | Keep a delegate's entries at the action its role maps to. |
 | reach | `resourceDelegationActions` | The actions on a resource that an action delegates to by pure resource delegation (bare name or top-level `any`), itself included — holding any of them grants the asked action. |

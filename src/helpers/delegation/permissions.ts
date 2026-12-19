@@ -13,7 +13,7 @@ export type Permissions<Action extends string = string> = {
 const building = Symbol('building');
 const activeBuiltOwnerMaps = new WeakSet<BuiltOwners>();
 
-/** Owners built in one apply or sequential batch, by the `Permissions` object they were built from. */
+/** Owners built in one call or sequential calls, by the `Permissions` object they were built from. */
 export type BuiltOwners = Map<Permissions, PermixLike | typeof building>;
 
 const applyPermissionGroups = async <Action extends string>(
@@ -28,7 +28,7 @@ const applyPermissionGroups = async <Action extends string>(
       await permix.setup(entries);
       continue;
     }
-    const builtOwner = await applyOwner(owner, built, addedOwners);
+    const builtOwner = await permixOfOwner(owner, built, addedOwners);
     if (builtOwner.openCycles) {
       if (!openCycles) openCycles = builtOwner.openCycles;
       else for (const ancestor of builtOwner.openCycles) openCycles.add(ancestor);
@@ -38,7 +38,7 @@ const applyPermissionGroups = async <Action extends string>(
   return openCycles;
 };
 
-const applyOwner = async (
+const permixOfOwner = async (
   owner: Permissions,
   built: BuiltOwners,
   addedOwners: Permissions[],
@@ -61,11 +61,11 @@ const applyOwner = async (
 
 /**
  * Applies each group. An owner reached more than once (two delegates of one owner, the two sides
- * of a diamond) is built once per apply when it is the same `Permissions` object, so a chain
+ * of a diamond) is built once per call when it is the same `Permissions` object, so a chain
  * reached along many paths is never rebuilt per path. An owner reached again while it is still
  * being built is a cycle in the data: that edge backs nothing, and cyclic builds are not cached
  * into `built` (while acyclic owners above a closed cycle still cache). A shared `BuiltOwners` map
- * may be reused across sequential applies in one batch, never across concurrent calls.
+ * may be reused across sequential calls in one batch, never across concurrent calls.
  */
 export const applyPermissions = async <Action extends string>(
   permix: Permix<Action>,

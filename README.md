@@ -1064,10 +1064,11 @@ type Permissions = { entries: PermissionEntry[]; owner?: Permissions }[];
 A group without `owner` is role grants; a group with one is entitlements, backed by the
 permissions of whoever granted them. `applyPermissions(permix, permissions)` applies each group
 in order, building every owner's permix from its own permissions; `permixOf(permissions)` returns
-a fresh permix with the permissions applied. An owner reached more than once in one apply is
-built once when it is the same `Permissions` object, so build each owner's permissions once and
-reuse the object: two delegates of one owner, or the two sides of a diamond, then share it. An
-owner reached again while it is still being built is a loop in the data; that edge backs nothing.
+a fresh permix with the permissions applied. An owner reached more than once per call (or across
+sequential calls sharing a `BuiltOwners` map) is built once when it is the same `Permissions`
+object, so build each owner's permissions once and reuse the object: two delegates of one owner,
+or the two sides of a diamond, then share it. An owner reached again while it is still being built
+is a cycle in the data; that edge backs nothing.
 
 ```ts
 const permissions = delegate(schemaMap, ownerPermissions, {
