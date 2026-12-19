@@ -62,6 +62,35 @@ describe('an entitlement is redundant when another is identical aside from holdi
     expect(withoutRedundantEntitlements([a, c])).toEqual([a]);
     expect(withoutRedundantEntitlements([])).toEqual([]);
   });
+
+  test('withoutRedundantEntitlements keeps distinct anchors (including NUL/quote/surrogate ids) and grantsBelow separate', () => {
+    const withGrantsBelow = entry(['read', 'order'], { grantsBelow: true });
+    const withoutGrantsBelow = entry(['read']);
+    const nulId = entry(['read'], { anchor: { resource: 'db:distributor', id: 'a\0b' } });
+    const quoteId = entry(['read'], { anchor: { resource: 'db:distributor', id: 'a"b' } });
+    const surrogateA = entry(['read'], { anchor: { resource: 'db:distributor', id: '\ud800' } });
+    const surrogateB = entry(['read'], { anchor: { resource: 'db:distributor', id: '\ud801' } });
+    const pathlessAnchor = entry(['read'], { anchor: { resource: 'db:distributor', id: 'd' } });
+    expect(
+      withoutRedundantEntitlements([
+        withGrantsBelow,
+        withoutGrantsBelow,
+        nulId,
+        quoteId,
+        surrogateA,
+        surrogateB,
+        pathlessAnchor,
+      ]),
+    ).toEqual([
+      withGrantsBelow,
+      withoutGrantsBelow,
+      nulId,
+      quoteId,
+      surrogateA,
+      surrogateB,
+      pathlessAnchor,
+    ]);
+  });
 });
 
 describe('setup does not grow on an entitlement it already holds from the same granter', () => {

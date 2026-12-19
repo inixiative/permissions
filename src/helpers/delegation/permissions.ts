@@ -2,8 +2,8 @@ import { createPermissions, type PermissionEntry, type Permix } from '../../core
 import type { PermixLike } from '../../core/types';
 
 /**
- * Permissions as data: groups of entries. A group without `owner` is permissions grants; a group
- * with one is entitlements, backed by the permissions of whoever granted them.
+ * A holder's permissions as data: groups of entries, each either grants on the holder (`owner`
+ * omitted) or entitlements backed by another `Permissions` (`owner` present).
  */
 export type Permissions<Action extends string = string> = {
   entries: PermissionEntry<Action>[];
@@ -11,33 +11,82 @@ export type Permissions<Action extends string = string> = {
 }[];
 
 const building = Symbol('building');
+const activeBuiltOwnerMaps = new WeakSet<BuiltOwners>();
 
-/** Owners built in one install, by the `Permissions` object they were built from. */
+/** Owners built in one call or sequential calls, by the `Permissions` object they were built from. */
 export type BuiltOwners = Map<Permissions, PermixLike | typeof building>;
 
+const applyPermissionGroups = async <Action extends string>(
+  permix: Permix<Action>,
+  permissions: Permissions<Action>,
+  built: BuiltOwners,
+  addedOwners: Permissions[],
+): Promise<Set<Permissions> | undefined> => {
+  let openCycles: Set<Permissions> | undefined;
+  for (const { entries, owner } of permissions) {
+    if (!owner) {
+      await permix.setup(entries);
+      continue;
+    }
+    const builtOwner = await permixOfOwner(owner, built, addedOwners);
+    if (builtOwner.openCycles) {
+      if (!openCycles) openCycles = builtOwner.openCycles;
+      else for (const ancestor of builtOwner.openCycles) openCycles.add(ancestor);
+    }
+    await permix.setup(entries, { owner: builtOwner.permix });
+  }
+  return openCycles;
+};
+
+const permixOfOwner = async (
+  owner: Permissions,
+  built: BuiltOwners,
+  addedOwners: Permissions[],
+): Promise<{ permix: PermixLike; openCycles?: Set<Permissions> }> => {
+  const held = built.get(owner);
+  if (held === building) return { permix: createPermissions(), openCycles: new Set([owner]) };
+  if (held) return { permix: held };
+  built.set(owner, building);
+  addedOwners.push(owner);
+  const permix = createPermissions();
+  const openCycles = await applyPermissionGroups(permix, owner, built, addedOwners);
+  const closedHere = openCycles?.delete(owner) ?? false;
+  // Don't cache `owner` when it sits on a cycle (either closing one here or still depending on an
+  // ancestor's `building` stub); callers strictly above a closed cycle see `openCycles` empty and
+  // still cache normally.
+  if (closedHere || openCycles?.size) built.delete(owner);
+  else built.set(owner, permix);
+  return openCycles?.size ? { permix, openCycles } : { permix };
+};
+
 /**
- * Installs each group. An owner reached more than once (two delegates of one owner, the two sides
- * of a diamond) is built once per install when it is the same `Permissions` object, so a chain
+ * Applies each group. An owner reached more than once (two delegates of one owner, the two sides
+ * of a diamond) is built once per call when it is the same `Permissions` object, so a chain
  * reached along many paths is never rebuilt per path. An owner reached again while it is still
- * being built is a loop in the data: that edge backs nothing.
+ * being built is a cycle in the data: that edge backs nothing, and cyclic builds are not cached
+ * into `built` (while acyclic owners above a closed cycle still cache). A shared `BuiltOwners` map
+ * may be reused across sequential calls in one batch, never across concurrent calls.
  */
-export const installPermissions = async <Action extends string>(
+export const applyPermissions = async <Action extends string>(
   permix: Permix<Action>,
   permissions: Permissions<Action>,
   built: BuiltOwners = new Map(),
 ): Promise<void> => {
-  for (const { entries, owner } of permissions)
-    await permix.setup(entries, owner ? { owner: await ownerOf(owner, built) } : undefined);
-};
-
-const ownerOf = async (owner: Permissions, built: BuiltOwners): Promise<PermixLike> => {
-  const held = built.get(owner);
-  if (held === building) return createPermissions();
-  if (held) return held;
-  built.set(owner, building);
-  const permix = await permixOf(owner, built);
-  built.set(owner, permix);
-  return permix;
+  if (activeBuiltOwnerMaps.has(built)) {
+    throw new Error(
+      'BuiltOwners map cannot be shared across concurrent applyPermissions/permixOf calls: build owners sequentially within a batch',
+    );
+  }
+  activeBuiltOwnerMaps.add(built);
+  const addedOwners: Permissions[] = [];
+  try {
+    await applyPermissionGroups(permix, permissions, built, addedOwners);
+  } catch (error) {
+    for (const owner of addedOwners) built.delete(owner);
+    throw error;
+  } finally {
+    activeBuiltOwnerMaps.delete(built);
+  }
 };
 
 export const permixOf = async <Action extends string = string>(
@@ -45,6 +94,6 @@ export const permixOf = async <Action extends string = string>(
   built: BuiltOwners = new Map(),
 ): Promise<Permix<Action>> => {
   const permix = createPermissions<Action>();
-  await installPermissions(permix, permissions, built);
+  await applyPermissions(permix, permissions, built);
   return permix;
 };

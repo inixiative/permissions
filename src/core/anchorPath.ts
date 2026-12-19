@@ -49,20 +49,36 @@ export const rowsAlongAnchorPath = <R extends string>(
   return steps;
 };
 
-/** The row `anchor` names, when `row`'s path along `anchor.path` reaches it (with `kinds`, each step one its relation admits); else undefined. */
-export const anchorRowReachedFrom = <R extends string>(
-  schemaMap: ResolvedSchemaMap,
+export type ReachedAnchor = { resource: string; id: string };
+
+const reachedRowAtPath = <R extends string>(
+  schemaMap: ResolvedSchemaMap<R>,
   resource: R,
   row: Row,
-  anchor: Anchor,
-  kinds = false,
+  path: string | undefined,
+  kinds: boolean,
+): { resource: R; row: Row } | undefined => {
+  if (path === undefined) return { resource, row };
+  if (path === '') return undefined;
+  const segments = path.split('.');
+  return rowsAlongAnchorPath(schemaMap, resource, row, segments, kinds)[segments.length];
+};
+
+/**
+ * The `(resource, id)` anchor reached from `row` along `path` (`undefined` for self), enforcing
+ * polymorphic `kinds` and reading ids from `field`; or `null` when unreachable.
+ */
+export const anchorAtPath = <R extends string>(
+  schemaMap: ResolvedSchemaMap<R>,
+  resource: R,
+  row: Row,
+  path: string | undefined,
   field = idField(),
-): Row | undefined => {
-  const segments = anchor.path?.split('.') ?? [];
-  const end = rowsAlongAnchorPath(schemaMap, resource, row, segments, kinds)[segments.length];
-  return end?.resource === anchor.resource && recordId(end.row, field) === anchor.id
-    ? end.row
-    : undefined;
+): ReachedAnchor | null => {
+  const end = reachedRowAtPath(schemaMap, resource, row, path, true);
+  if (!end) return null;
+  const endId = recordId(end.row, field);
+  return endId === undefined ? null : { resource: end.resource, id: endId };
 };
 
 /** The hydrated rows above the records a granted entry reaches, by object; a self-anchored entry's own anchor left out. */
@@ -72,13 +88,16 @@ export const rowsAbove = <R extends string>(
   pseudoRecord: Row,
 ): ReadonlySet<Row> => {
   const rows = new Set<Row>();
-  const anchorRow = anchorRowReachedFrom(
+  const end = reachedRowAtPath(
     schemaMap,
     entry.resource as R,
     pseudoRecord,
-    entry.anchor,
+    entry.anchor.path,
+    false,
   );
-  if (!anchorRow) return rows;
+  if (end?.resource !== entry.anchor.resource || recordId(end.row, idField()) !== entry.anchor.id)
+    return rows;
+  const anchorRow = end.row;
   const climb = (current: R, row: Row) => {
     if (rows.has(row)) return;
     rows.add(row);

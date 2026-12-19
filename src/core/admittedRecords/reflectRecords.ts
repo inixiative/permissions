@@ -238,7 +238,7 @@ const reflectEntitlementGroup = <R extends string>(
   const hops = anchorPathRelations(context.schemaMap, resource, anchor);
   if (!hops) return false;
 
-  // Anchor paths enforce relation.kinds at every hop, matching anchorRowReachedFrom(..., true).
+  // Anchor paths enforce relation.kinds at every hop, matching anchorAtPath.
   const kindConditions: Condition[] = [];
   const walked: string[] = [];
   for (const { segment, relation } of hops) {

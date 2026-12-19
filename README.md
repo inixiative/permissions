@@ -62,7 +62,7 @@ through your `loadMany`. There is no second authorization store to keep in sync.
 The code is split the same way you can use it:
 
 - **`src/core`**: the algebra, `check`, the permix, entitlements, the grant check and validation. This is the library. It never imports a helper, and a test keeps it that way.
-- **`src/helpers`**: optional building blocks on top of the core. **Delegation** (`delegate`, `capAtRole`, `installPermissions`, `permixOf`, `wellFormedEntitlements`) resolves a token's or integration's permissions from its owner's. **Hydration** (`makeHydrator`) loads a record with the relations a check walks.
+- **`src/helpers`**: optional building blocks on top of the core. **Delegation** (`delegate`, `capAtRole`, `applyPermissions`, `permixOf`, `wellFormedEntitlements`) resolves a token's or integration's permissions from its owner's. **Hydration** (`makeHydrator`) loads a record with the relations a check walks.
 
 Want your own delegation model or your own loading? Skip the helpers and call `check` with a permix you set up and a record you loaded.
 
@@ -1091,12 +1091,13 @@ type Permissions = { entries: PermissionEntry[]; owner?: Permissions }[];
 ```
 
 A group without `owner` is role grants; a group with one is entitlements, backed by the
-permissions of whoever granted them. `installPermissions(permix, permissions)` sets each group up
+permissions of whoever granted them. `applyPermissions(permix, permissions)` applies each group
 in order, building every owner's permix from its own permissions; `permixOf(permissions)` returns
-a fresh permix with the permissions installed. An owner reached more than once in one install is
-built once when it is the same `Permissions` object, so build each owner's permissions once and
-reuse the object: two delegates of one owner, or the two sides of a diamond, then share it. An
-owner reached again while it is still being built is a loop in the data; that edge backs nothing.
+a fresh permix with the permissions applied. An owner reached more than once per call (or across
+sequential calls sharing a `BuiltOwners` map) is built once when it is the same `Permissions`
+object, so build each owner's permissions once and reuse the object: two delegates of one owner,
+or the two sides of a diamond, then share it. An owner reached again while it is still being built
+is a cycle in the data; that edge backs nothing.
 
 ```ts
 const permissions = delegate(schemaMap, ownerPermissions, {
