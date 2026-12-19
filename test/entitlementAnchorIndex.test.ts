@@ -10,6 +10,7 @@ import {
   type PermixLike,
   permixOf,
   type SchemaMap,
+  withoutRedundantEntitlements,
 } from '../index';
 
 const strCol = {
@@ -226,11 +227,11 @@ describe('entitlement anchor index', () => {
     const d1 = { id: 'd1', status: 'open', ownerKind: 'SPACE' };
     const d2 = { id: 'd2', status: 'open', ownerKind: 'SPACE' };
 
-    // First check builds the lazy index for (db:Document, read).
+    // First check builds the anchor index for (db:Document, read).
     expect(check(holder, { resource: 'db:Document', record: d1 }, 'read')).toBe(true);
     expect(check(holder, { resource: 'db:Document', record: d2 }, 'read')).toBe(false);
 
-    // Incremental setup must invalidate the bucket index so d2 becomes visible.
+    // Incremental setup must invalidate the anchor index so d2 becomes visible.
     await holder.setup(
       {
         resource: 'db:Document',
@@ -242,7 +243,7 @@ describe('entitlement anchor index', () => {
     expect(check(holder, { resource: 'db:Document', record: d1 }, 'read')).toBe(true);
     expect(check(holder, { resource: 'db:Document', record: d2 }, 'read')).toBe(true);
 
-    // Replace must clear previous buckets and indexes completely.
+    // Replace must clear previous buckets and anchor indexes completely.
     await holder.setup(
       {
         resource: 'db:Document',
@@ -322,7 +323,7 @@ describe('entitlement anchor index', () => {
       check(asGenericPermix(holder), { resource: 'db:Folder', record: folderDraft }, 'readViaDocs'),
     );
 
-    // Owner loop settles cleanly through indexed buckets (no infinite recursion).
+    // Owner cycle denies cleanly through the anchor index (no infinite recursion).
     const loopA = createPermissions();
     const loopB = createPermissions();
     await loopA.setup(
@@ -427,7 +428,7 @@ describe('entitlement anchor index', () => {
     ).toBe(true);
   });
 
-  test('respects custom permissions.idField on indexed buckets and generic fallback', async () => {
+  test('respects custom permissions.idField on anchor index and generic fallback', async () => {
     const customSchema: SchemaMap = {
       fieldMaps: {
         db: {
@@ -463,5 +464,156 @@ describe('entitlement anchor index', () => {
         ),
       ).toBe(true);
     });
+  });
+
+  test('rolls back cyclic child entries in BuiltOwners when an ancestor install throws', async () => {
+    const ownerA: Permissions = [];
+    const ownerB: Permissions = [
+      {
+        entries: [
+          {
+            resource: 'db:Document',
+            anchor: { resource: 'db:Document', id: 'd1' },
+            actions: { read: true },
+          },
+        ],
+        owner: ownerA,
+      },
+    ];
+    ownerA.push(
+      {
+        entries: [
+          {
+            resource: 'db:Document',
+            anchor: { resource: 'db:Document', id: 'd1' },
+            actions: { read: true },
+          },
+        ],
+        owner: ownerB,
+      },
+      {
+        entries: [
+          {
+            resource: 'db:Document',
+            anchor: { resource: 'db:Document', id: '' },
+            actions: { read: true },
+          },
+        ],
+        owner: ownerB,
+      },
+    );
+
+    const sharedBuilt: BuiltOwners = new Map();
+    await expect(permixOf([{ entries: [], owner: ownerA }], sharedBuilt)).rejects.toThrow();
+    expect(sharedBuilt.size).toBe(0);
+    await expect(
+      permixOf(
+        [
+          {
+            entries: [
+              {
+                resource: 'db:Document',
+                anchor: { resource: 'db:Document', id: 'd1' },
+                actions: { read: true },
+              },
+            ],
+            owner: ownerB,
+          },
+        ],
+        sharedBuilt,
+      ),
+    ).rejects.toThrow();
+  });
+
+  test('snapshots anchor on setup, keeps multi-hop owner chains indexed, and separates distinct paths sharing an id', async () => {
+    const rootOwner = createPermissions();
+    await rootOwner.setup({ resource: 'db:Document', actions: { read: true } });
+    const midOwner = createPermissions();
+    await midOwner.setup(
+      {
+        resource: 'db:Document',
+        anchor: { resource: 'db:Document', id: 'same-id' },
+        actions: { read: true },
+        ref: 'mid-self',
+      },
+      { owner: rootOwner },
+    );
+    const holder = createPermissions();
+    const mutableAnchor = { resource: 'db:Space', id: 'same-id', path: 'space' };
+    await holder.setup(
+      [
+        {
+          resource: 'db:Document',
+          anchor: mutableAnchor,
+          actions: { read: true },
+          ref: 'leaf-space',
+        },
+        {
+          resource: 'db:Document',
+          anchor: { resource: 'db:Document', id: 'same-id' },
+          actions: { read: true },
+          ref: 'leaf-self',
+        },
+      ],
+      { owner: midOwner },
+    );
+
+    const doc = {
+      id: 'same-id',
+      status: 'open',
+      ownerKind: 'SPACE',
+      spaceId: 'same-id',
+      space: { id: 'same-id' },
+    };
+    expect(check(holder, { resource: 'db:Document', record: doc }, 'read')).toBe(true);
+    // Mutating the caller's anchor object after setup does not desync the anchor index or stored entries.
+    mutableAnchor.id = 'mutated-id';
+    expect(paths(holder, { resource: 'db:Document', record: doc }, 'read')).toEqual(
+      paths(asGenericPermix(holder), { resource: 'db:Document', record: doc }, 'read'),
+    );
+    expect(paths(holder, { resource: 'db:Document', record: doc }, 'read')).toEqual([
+      [['leaf-space', 'mid-self']],
+      [['leaf-self', 'mid-self']],
+    ]);
+  });
+
+  test('withoutRedundantEntitlements preserves order and deduplicates bucketed entries', () => {
+    const entries = [
+      {
+        resource: 'db:Document',
+        anchor: { resource: 'db:Document', id: 'd1' },
+        actions: { read: true },
+        ref: 'first-narrow',
+      },
+      {
+        resource: 'db:Document',
+        anchor: { resource: 'db:Document', id: 'd2' },
+        actions: { read: true },
+        ref: 'unique-d2',
+      },
+      {
+        resource: 'db:Document',
+        anchor: { resource: 'db:Document', id: 'd1' },
+        actions: { read: true, manage: true },
+        ref: 'wider-d1',
+      },
+      {
+        resource: 'db:Document',
+        anchor: { resource: 'db:Document', id: 'd1' },
+        actions: { read: true, manage: true },
+        ref: 'duplicate-wider-d1',
+      },
+      {
+        resource: 'db:Document',
+        anchor: { resource: 'db:Space', id: 'd1', path: 'space' },
+        actions: { read: true },
+        ref: 'pathed-same-id',
+      },
+    ];
+    expect(withoutRedundantEntitlements(entries).map((entry) => entry.ref)).toEqual([
+      'unique-d2',
+      'wider-d1',
+      'pathed-same-id',
+    ]);
   });
 });

@@ -51,47 +51,45 @@ export const rowsAlongAnchorPath = <R extends string>(
 
 export type ReachedAnchor = { resource: string; id: string };
 
+const reachedRowAtPath = <R extends string>(
+  schemaMap: ResolvedSchemaMap<R>,
+  resource: R,
+  row: Row,
+  path: string | undefined,
+  kinds: boolean,
+): { resource: R; row: Row } | undefined => {
+  if (path === undefined) return { resource, row };
+  if (path === '') return undefined;
+  const segments = path.split('.');
+  return rowsAlongAnchorPath(schemaMap, resource, row, segments, kinds)[segments.length];
+};
+
 /**
- * The `(resource, id)` anchor reached from `row` along `path` (`''` for self), enforcing
- * polymorphic `kinds`, `under` lenses, and `field`; or `null` when unreachable.
+ * The `(resource, id)` anchor reached from `row` along `path` (`undefined` for self), enforcing
+ * polymorphic `kinds` and reading ids from `field`; or `null` when unreachable.
  */
 export const anchorAtPath = <R extends string>(
   schemaMap: ResolvedSchemaMap<R>,
   resource: R,
   row: Row,
-  path: string,
+  path: string | undefined,
   field = idField(),
-  under?: PositionUnderListItem,
 ): ReachedAnchor | null => {
-  if (path === '') {
-    const selfId = recordId(row, field);
-    return selfId === undefined ? null : { resource, id: selfId };
-  }
-  if (
-    under &&
-    whyRelationPathCannotBeWalked(schemaMap, lensesAtRow(schemaMap, resource, under), path) !== null
-  ) {
-    return null;
-  }
-  const segments = path.split('.');
-  const end = rowsAlongAnchorPath(schemaMap, resource, row, segments, true)[segments.length];
+  const end = reachedRowAtPath(schemaMap, resource, row, path, true);
   if (!end) return null;
   const endId = recordId(end.row, field);
   return endId === undefined ? null : { resource: end.resource, id: endId };
 };
 
-/** The row `anchor` names, when `row`'s path along `anchor.path` reaches it (with `kinds`, each step one its relation admits); else undefined. */
+/** The row `anchor` names, when `row`'s path along `anchor.path` reaches it; else undefined. */
 export const anchorRowReachedFrom = <R extends string>(
-  schemaMap: ResolvedSchemaMap,
+  schemaMap: ResolvedSchemaMap<R>,
   resource: R,
   row: Row,
   anchor: Anchor,
-  kinds = false,
-  field = idField(),
 ): Row | undefined => {
-  const segments = anchor.path?.split('.') ?? [];
-  const end = rowsAlongAnchorPath(schemaMap, resource, row, segments, kinds)[segments.length];
-  return end?.resource === anchor.resource && recordId(end.row, field) === anchor.id
+  const end = reachedRowAtPath(schemaMap, resource, row, anchor.path, false);
+  return end?.resource === anchor.resource && recordId(end.row, idField()) === anchor.id
     ? end.row
     : undefined;
 };

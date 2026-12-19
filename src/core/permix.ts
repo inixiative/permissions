@@ -67,94 +67,75 @@ const validate = (entry: PermissionEntry, owner: PermixLike | undefined): void =
 
 export type InstalledGrants = 'opaque' | 'callback' | 'all' | string[];
 
-export type AnchorSlot = Entitlement | Entitlement[];
+export type AnchorEntitlements = Entitlement | Entitlement[];
 
-export type EntitlementBucketIndex = {
-  /** `path ('' for self) → anchor.resource → anchor.id → Entitlement | Entitlement[]` (in setup order). */
-  byPath: ReadonlyMap<string, ReadonlyMap<string, ReadonlyMap<string, AnchorSlot>>>;
-  /** Insertion index per entry, populated only when `byPath.size > 1` so multi-path hits preserve setup order. */
-  orderByEntry?: ReadonlyMap<Entitlement, number>;
+export type EntitlementAnchorIndex = {
+  /** `anchor.path` (`undefined` for self) → `anchor.resource` → `anchor.id` → installed entitlement(s), in setup order. */
+  byPath: ReadonlyMap<
+    string | undefined,
+    ReadonlyMap<string, ReadonlyMap<string, AnchorEntitlements>>
+  >;
+  /** Setup index per installed entitlement, built lazily only when a single record matches multiple paths in this bucket. */
+  setupIndexByEntry: () => ReadonlyMap<Entitlement, number>;
 };
 
 type EntitlementBucket = {
   entries: Entitlement[];
-  index?: EntitlementBucketIndex;
+  anchorIndex?: EntitlementAnchorIndex;
 };
 
-const buildBucketIndex = (entries: readonly Entitlement[]): EntitlementBucketIndex => {
-  const byPath = new Map<string, Map<string, Map<string, AnchorSlot>>>();
-  let lastPath: string | undefined;
-  let lastByResource: Map<string, Map<string, AnchorSlot>> | undefined;
-  let lastAnchorResource: string | undefined;
-  let lastById: Map<string, AnchorSlot> | undefined;
-
+const indexEntitlementsByAnchor = (entries: readonly Entitlement[]): EntitlementAnchorIndex => {
+  const byPath = new Map<string | undefined, Map<string, Map<string, AnchorEntitlements>>>();
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i] as Entitlement;
     const { anchor } = entry;
-    const path = anchor.path ?? '';
-    let byResource: Map<string, Map<string, AnchorSlot>>;
-    if (path === lastPath && lastByResource) {
-      byResource = lastByResource;
-    } else {
-      let existingResourceMap = byPath.get(path);
-      if (!existingResourceMap) {
-        existingResourceMap = new Map();
-        byPath.set(path, existingResourceMap);
-      }
-      byResource = existingResourceMap;
-      lastPath = path;
-      lastByResource = byResource;
-      lastAnchorResource = undefined;
-      lastById = undefined;
+    let resourceMap = byPath.get(anchor.path);
+    if (!resourceMap) {
+      resourceMap = new Map();
+      byPath.set(anchor.path, resourceMap);
     }
-
-    let byId: Map<string, AnchorSlot>;
-    if (anchor.resource === lastAnchorResource && lastById) {
-      byId = lastById;
-    } else {
-      let existingIdMap = byResource.get(anchor.resource);
-      if (!existingIdMap) {
-        existingIdMap = new Map();
-        byResource.set(anchor.resource, existingIdMap);
-      }
-      byId = existingIdMap;
-      lastAnchorResource = anchor.resource;
-      lastById = byId;
+    let idMap = resourceMap.get(anchor.resource);
+    if (!idMap) {
+      idMap = new Map();
+      resourceMap.set(anchor.resource, idMap);
     }
-
-    const existing = byId.get(anchor.id);
+    const existing = idMap.get(anchor.id);
     if (existing === undefined) {
-      byId.set(anchor.id, entry);
+      idMap.set(anchor.id, entry);
     } else if (Array.isArray(existing)) {
       existing.push(entry);
     } else {
-      byId.set(anchor.id, [existing, entry]);
+      idMap.set(anchor.id, [existing, entry]);
     }
   }
-
-  if (byPath.size <= 1) return { byPath };
-  const orderByEntry = new Map<Entitlement, number>();
-  for (let i = 0; i < entries.length; i++) orderByEntry.set(entries[i] as Entitlement, i);
-  return { byPath, orderByEntry };
+  let cachedOrder: Map<Entitlement, number> | undefined;
+  const setupIndexByEntry = (): ReadonlyMap<Entitlement, number> => {
+    if (!cachedOrder) {
+      cachedOrder = new Map();
+      for (let i = 0; i < entries.length; i++) cachedOrder.set(entries[i] as Entitlement, i);
+    }
+    return cachedOrder;
+  };
+  return { byPath, setupIndexByEntry };
 };
 
-const entitlementBucketReaders = new WeakMap<
+const entitlementAnchorIndexReaders = new WeakMap<
   object,
-  (resource: string, action: string) => EntitlementBucketIndex | null
+  (resource: string, action: string) => EntitlementAnchorIndex | null
 >();
 
 /**
- * Look up the lazy anchor index for `(resource, action)` on a `createPermissions()` table:
+ * Look up the lazy anchor index for `(resource, action)` on a permix created by `createPermissions`:
  * - `undefined`: generic `PermixLike` (caller falls back to `permix.entitlements`)
- * - `null`: empty bucket on this `createPermissions()` table
- * - `EntitlementBucketIndex`: indexed entries for this bucket.
+ * - `null`: no entitlements for `(resource, action)` on this permix
+ * - `EntitlementAnchorIndex`: indexed entitlements for this `(resource, action)` bucket.
  */
-export const entitlementBucketIndexOf = (
+export const entitlementAnchorIndexOf = (
   permix: PermixLike,
   resource: string,
   action: string,
-): EntitlementBucketIndex | null | undefined => {
-  const reader = entitlementBucketReaders.get(originOf(permix));
+): EntitlementAnchorIndex | null | undefined => {
+  const reader = entitlementAnchorIndexReaders.get(originOf(permix));
   return reader ? reader(resource, action) : undefined;
 };
 
@@ -240,7 +221,7 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           if (alike.some((held) => coversEntitlement(held, entry))) continue;
           granted.set(same, [...alike, entry]);
           const held: Entitlement = {
-            anchor,
+            anchor: { ...anchor },
             where,
             actions,
             owner,
@@ -253,7 +234,7 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
             const bucket = entitlements.get(key);
             if (bucket) {
               bucket.entries.push(held);
-              bucket.index = undefined;
+              bucket.anchorIndex = undefined;
             } else {
               entitlements.set(key, { entries: [held] });
             }
@@ -286,11 +267,11 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
     getJSON: () => permix.dehydrate() as Record<string, Record<string, boolean>>,
   };
 
-  entitlementBucketReaders.set(handle, (resource, action) => {
+  entitlementAnchorIndexReaders.set(handle, (resource, action) => {
     const bucket = entitlements.get(separatedKey(resource, action));
     if (!bucket) return null;
-    bucket.index ??= buildBucketIndex(bucket.entries);
-    return bucket.index;
+    bucket.anchorIndex ??= indexEntitlementsByAnchor(bucket.entries);
+    return bucket.anchorIndex;
   });
 
   grantReaders.set(handle, (resource, action) => {

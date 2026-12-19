@@ -1,5 +1,5 @@
 import { type Condition, check as checkRule } from '@inixiative/json-rules';
-import { anchorAtPath, anchorRowReachedFrom, type ReachedAnchor } from './anchorPath';
+import { anchorAtPath, type ReachedAnchor } from './anchorPath';
 import {
   evaluate,
   identifyRowOncePerCheck,
@@ -8,8 +8,13 @@ import {
   type Walk,
 } from './evaluate';
 import { asOwner, permixId } from './identity';
-import { lensesAtRow, whyEntitlementWhereLeavesLens, whyRelationPathCannotBeWalked } from './lens';
-import { type AnchorSlot, type EntitlementBucketIndex, entitlementBucketIndexOf } from './permix';
+import {
+  type LensesAtRow,
+  lensesAtRow,
+  whyEntitlementWhereLeavesLens,
+  whyRelationPathCannotBeWalked,
+} from './lens';
+import { type EntitlementAnchorIndex, entitlementAnchorIndexOf } from './permix';
 import { resourceDelegationActions } from './resourceDelegationActions';
 import type { SchemaMap } from './schemaMap';
 import type { Entitlement, PermixLike, Row } from './types';
@@ -27,53 +32,66 @@ export const entitlementsForAction = (
     (delegationAction) => permix.entitlements?.(resource, delegationAction) ?? [],
   );
 
-const pushSlot = (slot: AnchorSlot, out: Entitlement[]): void => {
-  if (Array.isArray(slot)) {
-    for (let i = 0; i < slot.length; i++) out.push(slot[i] as Entitlement);
-  } else {
-    out.push(slot);
-  }
-};
-
-const matchingEntriesInBucket = <R extends string, T>(
+const reachedAnchorAt = <R extends string, T>(
   walk: Walk<R, T>,
   resource: R,
   record: Row,
-  bucketIndex: EntitlementBucketIndex,
-  resolvedAnchors: Map<string, ReachedAnchor | null>,
-  out: Entitlement[],
-): void => {
-  let firstMatch: AnchorSlot | undefined;
-  let merged: Entitlement[] | undefined;
+  path: string | undefined,
+  itemLenses: LensesAtRow | undefined,
+  reachedAnchors: Map<string | undefined, ReachedAnchor | null>,
+): ReachedAnchor | null => {
+  const cached = reachedAnchors.get(path);
+  if (cached !== undefined) return cached;
+  const reached =
+    itemLenses &&
+    path !== undefined &&
+    whyRelationPathCannotBeWalked(walk.schemaMap, itemLenses, path) !== null
+      ? null
+      : anchorAtPath(walk.schemaMap, resource, record, path, walk.idField);
+  reachedAnchors.set(path, reached);
+  return reached;
+};
 
-  for (const [path, byResource] of bucketIndex.byPath) {
-    let reached = resolvedAnchors.get(path);
-    if (reached === undefined) {
-      reached = anchorAtPath(walk.schemaMap, resource, record, path, walk.idField, walk.under);
-      resolvedAnchors.set(path, reached);
-    }
-    if (reached === null) continue;
-    const slot = byResource.get(reached.resource)?.get(reached.id);
-    if (!slot) continue;
-    if (!firstMatch) {
-      firstMatch = slot;
+const appendMatchingEntitlementsFromBucket = <R extends string, T>(
+  walk: Walk<R, T>,
+  resource: R,
+  record: Row,
+  anchorIndex: EntitlementAnchorIndex,
+  itemLenses: LensesAtRow | undefined,
+  reachedAnchors: Map<string | undefined, ReachedAnchor | null>,
+  matched: Entitlement[],
+): void => {
+  const start = matched.length;
+  let matchedPaths = 0;
+
+  for (const [path, byResource] of anchorIndex.byPath) {
+    const reached = reachedAnchorAt(walk, resource, record, path, itemLenses, reachedAnchors);
+    const entitlements = reached ? byResource.get(reached.resource)?.get(reached.id) : undefined;
+    if (!entitlements) continue;
+    matchedPaths++;
+    if (Array.isArray(entitlements)) {
+      for (let i = 0; i < entitlements.length; i++) matched.push(entitlements[i] as Entitlement);
     } else {
-      if (!merged) {
-        merged = [];
-        pushSlot(firstMatch, merged);
-      }
-      pushSlot(slot, merged);
+      matched.push(entitlements);
     }
   }
 
-  if (merged) {
-    const { orderByEntry } = bucketIndex;
-    if (orderByEntry) {
-      merged.sort((left, right) => (orderByEntry.get(left) ?? 0) - (orderByEntry.get(right) ?? 0));
+  if (matchedPaths > 1) {
+    const setupIndexByEntry = anchorIndex.setupIndexByEntry();
+    const bySetupOrder = (left: Entitlement, right: Entitlement): number => {
+      const leftIndex = setupIndexByEntry.get(left);
+      const rightIndex = setupIndexByEntry.get(right);
+      if (leftIndex === undefined || rightIndex === undefined) {
+        throw new Error('Entitlement anchor index missing setup index for matched entitlement');
+      }
+      return leftIndex - rightIndex;
+    };
+    if (start === 0) {
+      matched.sort(bySetupOrder);
+    } else {
+      const sorted = matched.splice(start).sort(bySetupOrder);
+      for (let i = 0; i < sorted.length; i++) matched.push(sorted[i] as Entitlement);
     }
-    for (let i = 0; i < merged.length; i++) out.push(merged[i] as Entitlement);
-  } else if (firstMatch) {
-    pushSlot(firstMatch, out);
   }
 };
 
@@ -85,30 +103,41 @@ const matchingEntitlementsForRecord = <R extends string, T>(
   action: string,
 ): Entitlement[] => {
   const matched: Entitlement[] = [];
-  let resolvedAnchors: Map<string, ReachedAnchor | null> | undefined;
+  const itemLenses = walk.under ? lensesAtRow(walk.schemaMap, resource, walk.under) : undefined;
+  let reachedAnchors: Map<string | undefined, ReachedAnchor | null> | undefined;
 
   for (const delegationAction of resourceDelegationActions(walk.schemaMap, resource, action)) {
-    const bucketIndex = entitlementBucketIndexOf(permix, resource, delegationAction);
-    if (bucketIndex === null) continue;
-    if (bucketIndex !== undefined) {
-      resolvedAnchors ??= new Map();
-      matchingEntriesInBucket(walk, resource, record, bucketIndex, resolvedAnchors, matched);
+    const anchorIndex = entitlementAnchorIndexOf(permix, resource, delegationAction);
+    if (anchorIndex === null) continue;
+    if (anchorIndex !== undefined) {
+      reachedAnchors ??= new Map();
+      appendMatchingEntitlementsFromBucket(
+        walk,
+        resource,
+        record,
+        anchorIndex,
+        itemLenses,
+        reachedAnchors,
+        matched,
+      );
       continue;
     }
     const entries = permix.entitlements?.(resource, delegationAction);
     if (!entries?.length) continue;
-    const itemLenses = walk.under ? lensesAtRow(walk.schemaMap, resource, walk.under) : undefined;
+    reachedAnchors ??= new Map();
     for (const entry of entries) {
+      const reached = reachedAnchorAt(
+        walk,
+        resource,
+        record,
+        entry.anchor.path,
+        itemLenses,
+        reachedAnchors,
+      );
       if (
-        itemLenses &&
-        entry.anchor.path &&
-        whyRelationPathCannotBeWalked(walk.schemaMap, itemLenses, entry.anchor.path) !== null
-      ) {
-        continue;
-      }
-      if (
-        anchorRowReachedFrom(walk.schemaMap, resource, record, entry.anchor, true, walk.idField) !==
-        undefined
+        reached !== null &&
+        reached.resource === entry.anchor.resource &&
+        reached.id === entry.anchor.id
       ) {
         matched.push(entry);
       }

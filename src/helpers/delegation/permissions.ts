@@ -11,55 +11,55 @@ export type Permissions<Action extends string = string> = {
 }[];
 
 const building = Symbol('building');
-const activeBuilds = new WeakSet<BuiltOwners>();
+const activeBuiltOwners = new WeakSet<BuiltOwners>();
 
-/** Owners built in one install, by the `Permissions` object they were built from. */
+/** Owners built in one install or sequential batch, by the `Permissions` object they were built from. */
 export type BuiltOwners = Map<Permissions, PermixLike | typeof building>;
 
-const installEntries = async <Action extends string>(
+const installPermissionGroups = async <Action extends string>(
   permix: Permix<Action>,
   permissions: Permissions<Action>,
   built: BuiltOwners,
+  added: Permissions[],
 ): Promise<void> => {
   for (const { entries, owner } of permissions)
-    await permix.setup(entries, owner ? { owner: await ownerOf(owner, built) } : undefined);
+    await permix.setup(entries, owner ? { owner: await ownerOf(owner, built, added) } : undefined);
 };
 
-const buildPermix = async <Action extends string>(
-  permissions: Permissions<Action>,
+const ownerOf = async (
+  owner: Permissions,
   built: BuiltOwners,
-): Promise<Permix<Action>> => {
-  const permix = createPermissions<Action>();
-  await installEntries(permix, permissions, built);
-  return permix;
-};
-
-const ownerOf = async (owner: Permissions, built: BuiltOwners): Promise<PermixLike> => {
+  added: Permissions[],
+): Promise<PermixLike> => {
   const held = built.get(owner);
   if (held === building) return createPermissions();
   if (held) return held;
   built.set(owner, building);
-  try {
-    const permix = await buildPermix(owner, built);
-    built.set(owner, permix);
-    return permix;
-  } catch (error) {
-    built.delete(owner);
-    throw error;
-  }
+  added.push(owner);
+  const permix = createPermissions();
+  await installPermissionGroups(permix, owner, built, added);
+  built.set(owner, permix);
+  return permix;
 };
 
-const withBuiltOwners = async <T>(built: BuiltOwners, fn: () => Promise<T>): Promise<T> => {
-  if (activeBuilds.has(built)) {
+const withExclusiveBuiltOwners = async <T>(
+  built: BuiltOwners,
+  fn: (added: Permissions[]) => Promise<T>,
+): Promise<T> => {
+  if (activeBuiltOwners.has(built)) {
     throw new Error(
       'BuiltOwners map cannot be shared across concurrent installPermissions/permixOf calls: build owners sequentially within a batch',
     );
   }
-  activeBuilds.add(built);
+  activeBuiltOwners.add(built);
+  const added: Permissions[] = [];
   try {
-    return await fn();
+    return await fn(added);
+  } catch (error) {
+    for (const owner of added) built.delete(owner);
+    throw error;
   } finally {
-    activeBuilds.delete(built);
+    activeBuiltOwners.delete(built);
   }
 };
 
@@ -74,9 +74,17 @@ export const installPermissions = async <Action extends string>(
   permix: Permix<Action>,
   permissions: Permissions<Action>,
   built: BuiltOwners = new Map(),
-): Promise<void> => withBuiltOwners(built, () => installEntries(permix, permissions, built));
+): Promise<void> =>
+  withExclusiveBuiltOwners(built, (added) =>
+    installPermissionGroups(permix, permissions, built, added),
+  );
 
 export const permixOf = async <Action extends string = string>(
   permissions: Permissions<Action>,
   built: BuiltOwners = new Map(),
-): Promise<Permix<Action>> => withBuiltOwners(built, () => buildPermix(permissions, built));
+): Promise<Permix<Action>> =>
+  withExclusiveBuiltOwners(built, async (added) => {
+    const permix = createPermissions<Action>();
+    await installPermissionGroups(permix, permissions, built, added);
+    return permix;
+  });
