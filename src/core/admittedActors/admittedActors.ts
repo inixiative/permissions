@@ -1,4 +1,5 @@
 import { separatedKey } from '@inixiative/field-map';
+import { simplifyCondition } from '@inixiative/json-rules';
 import { anchorsReachedFrom } from '../anchorPath';
 import {
   holdsOnSuppliedList,
@@ -140,13 +141,15 @@ export const makeRebacAdmittedActors = <R extends string = string>(
           filled ??= fillSupplied(walk, resource, record);
           return filled;
         };
-        const reflected = reflectCondition(condition, {
-          schemaMap: walk.schemaMap,
-          isKnownPath: isKnown(walk),
-          knownRow,
-          path: resource,
-          resource,
-        });
+        const reflected = simplifyCondition(
+          reflectCondition(condition, {
+            schemaMap: walk.schemaMap,
+            isKnownPath: isKnown(walk),
+            knownRow,
+            path: resource,
+            resource,
+          }),
+        );
         return typeof reflected === 'boolean' ? reflected : { rule: reflected };
       },
 

@@ -88,7 +88,14 @@ const assertPlainData = (value: unknown, path: string): void => {
 
 const stampExactStrings = (node: ConditionNode): ConditionNode => {
   const operator = node.operator as Operator;
-  if (getValueShape(operator, 'field') === ValueShape.none) return node;
+  const valueShape = getValueShape(operator, 'field');
+  if (
+    valueShape !== ValueShape.scalar &&
+    valueShape !== ValueShape.array &&
+    valueShape !== ValueShape.string
+  ) {
+    return node;
+  }
   if (operator === Operator.equals && 'value' in node && node.value === null) return node;
   return {
     ...node,

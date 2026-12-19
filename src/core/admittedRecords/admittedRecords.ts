@@ -1,4 +1,4 @@
-import type { Condition } from '@inixiative/json-rules';
+import { type Condition, simplifyCondition } from '@inixiative/json-rules';
 import { assertAdditionalRulesSource, snapshotRowRuleShapes } from '../additionalRules';
 import { withExactStrings } from '../exactStrings';
 import { idField } from '../recordId';
@@ -67,29 +67,31 @@ export const makeRebacAdmittedRecords = <R extends string = string>(
       subject.bridgeData,
     );
     return withExactStrings(() =>
-      reflectRule(
-        {
-          schemaMap: resolved,
-          idField: idField(),
-          ...(subject.bridgeData ? { bridgeData: subject.bridgeData } : {}),
-          suppliedDictionary,
-          additionalRuleSources: [additionalRules, subject.additionalRules],
-          ...(rowRuleShapes ? { rowRuleShapes } : {}),
-          ...(onInvalidStoredRule ? { onInvalidStoredRule } : {}),
-          reportedInvalidRules: new Set(),
-          suppliedRows: new Map(),
-          pinnedRowShapes: new Map(),
-          reflectedActions: new Map(),
-          prefixedConditions: new WeakMap(),
-          whereKeys: new WeakMap(),
-          activeRecursion: new Set(),
-          activeAtHop: new Set(),
-          ownerHopCutoffs: 0,
-        },
-        permix,
-        subject.resource,
-        actionOrRule,
-        { hopPath: '' },
+      simplifyCondition(
+        reflectRule(
+          {
+            schemaMap: resolved,
+            idField: idField(),
+            ...(subject.bridgeData ? { bridgeData: subject.bridgeData } : {}),
+            suppliedDictionary,
+            additionalRuleSources: [additionalRules, subject.additionalRules],
+            ...(rowRuleShapes ? { rowRuleShapes } : {}),
+            ...(onInvalidStoredRule ? { onInvalidStoredRule } : {}),
+            reportedInvalidRules: new Set(),
+            suppliedRows: new Map(),
+            pinnedRowShapes: new Map(),
+            reflectedActions: new Map(),
+            prefixedConditions: new WeakMap(),
+            whereKeys: new WeakMap(),
+            activeRecursion: new Set(),
+            activeAtHop: new Set(),
+            ownerHopCutoffs: 0,
+          },
+          permix,
+          subject.resource,
+          actionOrRule,
+          { hopPath: '' },
+        ),
       ),
     );
   };

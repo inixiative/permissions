@@ -1605,4 +1605,138 @@ describe('makeRebacAdmittedRecords', () => {
     expect(caught).toBeInstanceOf(ReflectionRefusal);
     expect((caught as ReflectionRefusal).code).toBe('cycle');
   });
+
+  test('simplifies reflected conditions via json-rules simplifyCondition (drops redundant exists, merges membership, collapses contradictions, tightens intervals)', () => {
+    const permix = createPermissions();
+    permix.setup([
+      { resource: 'db:Space', id: 's1', actions: { own: true } },
+      { resource: 'db:Space', id: 's2', actions: { own: true } },
+    ]);
+
+    // Redundant `space exists` drops when `space.id in ['s1', 's2']` already requires `space`.
+    const hopped = admitted(permix, { resource: 'db:Document' }, { rel: 'space', action: 'own' });
+    expect(hopped).toEqual({
+      field: 'space.id',
+      operator: Operator.in,
+      value: ['s1', 's2'],
+      caseInsensitive: false,
+    });
+
+    // Disjoint `any` equalities on one field merge into a single `in` condition.
+    const merged = admitted(
+      permix,
+      { resource: 'db:Document' },
+      {
+        any: [
+          { rule: { field: 'status', operator: Operator.equals, value: 'draft' } },
+          { rule: { field: 'status', operator: Operator.equals, value: 'published' } },
+        ],
+      },
+    );
+    expect(merged).toEqual({
+      field: 'status',
+      operator: Operator.in,
+      value: ['draft', 'published'],
+      caseInsensitive: false,
+    });
+
+    // Contradictory `all` rules (typed membership and numeric interval) collapse to `false`,
+    // including inside a `ListCheck` item condition.
+    const impossible = admitted(
+      permix,
+      { resource: 'db:Document' },
+      {
+        all: [
+          {
+            rule: {
+              field: 'status',
+              operator: Operator.equals,
+              value: 'draft',
+              coerceType: 'String',
+            },
+          },
+          {
+            rule: {
+              field: 'status',
+              operator: Operator.equals,
+              value: 'archived',
+              coerceType: 'String',
+            },
+          },
+        ],
+      },
+    );
+    expect(impossible).toBe(false);
+
+    const impossibleInterval = admitted(
+      permix,
+      { resource: 'db:Document' },
+      {
+        all: [
+          { rule: { field: 'score', operator: Operator.greaterThan, value: 10 } },
+          { rule: { field: 'score', operator: Operator.lessThan, value: 5 } },
+        ],
+      },
+    );
+    expect(impossibleInterval).toBe(false);
+
+    const tightenedInterval = admitted(
+      permix,
+      { resource: 'db:Document' },
+      {
+        all: [
+          { rule: { field: 'score', operator: Operator.greaterThanEquals, value: 10 } },
+          { rule: { field: 'score', operator: Operator.lessThanEquals, value: 20 } },
+        ],
+      },
+    );
+    expect(tightenedInterval).toEqual({
+      field: 'score',
+      operator: Operator.between,
+      value: [10, 20],
+    });
+
+    // Scalar equality keeps `caseInsensitive: false` so enum/Json comparisons stay exact under ambient globals.
+    const exactNumeric = admitted(
+      permix,
+      { resource: 'db:Document' },
+      { rule: { field: 'score', operator: Operator.equals, value: 10 } },
+    );
+    expect(exactNumeric).toEqual({
+      field: 'score',
+      operator: Operator.equals,
+      value: 10,
+      caseInsensitive: false,
+    });
+
+    const impossibleList = admitted(
+      permix,
+      { resource: 'db:Document' },
+      {
+        rel: 'collaborators',
+        arrayOperator: ArrayOperator.any,
+        condition: {
+          all: [
+            {
+              rule: {
+                field: 'role',
+                operator: Operator.equals,
+                value: 'editor',
+                coerceType: 'String',
+              },
+            },
+            {
+              rule: {
+                field: 'role',
+                operator: Operator.equals,
+                value: 'viewer',
+                coerceType: 'String',
+              },
+            },
+          ],
+        },
+      },
+    );
+    expect(impossibleList).toBe(false);
+  });
 });
