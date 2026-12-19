@@ -53,6 +53,7 @@ const requirementKey = <R extends string>(
   const cached = caches.requirements.get(item);
   if (cached !== undefined) return cached;
 
+  caches.requirements.set(item, null);
   let result: string | null = null;
   if ('grant' in item) {
     result = `G:${grantKey(item.grant)}`;

@@ -19,6 +19,7 @@ const plainObjectKey = (
 ): string | null => {
   const keys = Object.keys(value);
   if (Reflect.ownKeys(value).length !== keys.length) return null;
+  if (Object.prototype.toString.call(value) !== '[object Object]') return null;
   keys.sort();
   const entries: string[] = [];
   for (const key of keys) {

@@ -394,8 +394,8 @@ const reflectNamedAction = <R extends string>(
   // why: finite list-item lens depth can truncate before a cycle, making results depend on activeRecursion
   let actionCacheKey: string | null = null;
   if (!at.under && (pinnedShapeIndex === null || pinnedShapeIndex >= 0)) {
-    const pinnedTag = pinnedShapeIndex === null ? '' : String(pinnedShapeIndex);
-    actionCacheKey = separatedKey(String(tableKey), resource, action, pinnedTag);
+    const pinnedShapeKey = pinnedShapeIndex === null ? '' : String(pinnedShapeIndex);
+    actionCacheKey = separatedKey(String(tableKey), resource, action, pinnedShapeKey);
   }
   const cached = actionCacheKey === null ? undefined : context.reflectedActions.get(actionCacheKey);
   if (cached !== undefined) return cached;

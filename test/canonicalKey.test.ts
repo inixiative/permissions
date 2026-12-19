@@ -30,9 +30,15 @@ describe('canonicalKey', () => {
     );
     expect(canonicalKey(customProto, cache)).toBeNull();
 
-    // Uninitialized builtin prototypes must return null, never throw TypeError
+    // Uninitialized builtin prototypes and reparented builtins must return null, never throw or collide with {}
     expect(canonicalKey(Object.create(Date.prototype), cache)).toBeNull();
     expect(canonicalKey(Object.create(RegExp.prototype), cache)).toBeNull();
+    expect(canonicalKey(Object.setPrototypeOf(new Date(0), Object.prototype), cache)).toBeNull();
+    expect(canonicalKey(Object.setPrototypeOf(new Date(0), null), cache)).toBeNull();
+    expect(canonicalKey(Object.setPrototypeOf(new Number(42), Object.prototype), cache)).toBeNull();
+    expect(
+      canonicalKey(Object.setPrototypeOf(new Boolean(true), Object.prototype), cache),
+    ).toBeNull();
 
     // Subclasses of Date, RegExp, and Array
     class SubDate extends Date {}
