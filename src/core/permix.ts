@@ -67,16 +67,12 @@ const validate = (entry: PermissionEntry, owner: PermixLike | undefined): void =
 
 export type InstalledGrants = 'opaque' | 'callback' | 'all' | string[];
 
-export type AnchorEntitlements = Entitlement | Entitlement[];
+type IndexSlot = number | number[];
 
 export type EntitlementAnchorIndex = {
-  /** `anchor.path` (`undefined` for self) → `anchor.resource` → `anchor.id` → installed entitlement(s), in setup order. */
-  byPath: ReadonlyMap<
-    string | undefined,
-    ReadonlyMap<string, ReadonlyMap<string, AnchorEntitlements>>
-  >;
-  /** Setup index per installed entitlement, built lazily only when a single record matches multiple paths in this bucket. */
-  setupIndexByEntry: () => ReadonlyMap<Entitlement, number>;
+  entries: readonly Entitlement[];
+  /** `anchor.path` (`undefined` for self) → `anchor.resource` → `anchor.id` → entry index(es) in `entries`, in setup order. */
+  byPath: ReadonlyMap<string | undefined, ReadonlyMap<string, ReadonlyMap<string, IndexSlot>>>;
 };
 
 type EntitlementBucket = {
@@ -85,39 +81,29 @@ type EntitlementBucket = {
 };
 
 const indexEntitlementsByAnchor = (entries: readonly Entitlement[]): EntitlementAnchorIndex => {
-  const byPath = new Map<string | undefined, Map<string, Map<string, AnchorEntitlements>>>();
+  const byPath = new Map<string | undefined, Map<string, Map<string, IndexSlot>>>();
   for (let i = 0; i < entries.length; i++) {
-    const entry = entries[i] as Entitlement;
-    const { anchor } = entry;
-    let byResource = byPath.get(anchor.path);
+    const { resource, id, path } = (entries[i] as Entitlement).anchor;
+    let byResource = byPath.get(path);
     if (!byResource) {
       byResource = new Map();
-      byPath.set(anchor.path, byResource);
+      byPath.set(path, byResource);
     }
-    let byId = byResource.get(anchor.resource);
+    let byId = byResource.get(resource);
     if (!byId) {
       byId = new Map();
-      byResource.set(anchor.resource, byId);
+      byResource.set(resource, byId);
     }
-    const existing = byId.get(anchor.id);
-    if (existing === undefined) {
-      byId.set(anchor.id, entry);
-    } else if (Array.isArray(existing)) {
-      existing.push(entry);
+    const slot = byId.get(id);
+    if (slot === undefined) {
+      byId.set(id, i);
+    } else if (typeof slot === 'number') {
+      byId.set(id, [slot, i]);
     } else {
-      byId.set(anchor.id, [existing, entry]);
+      slot.push(i);
     }
   }
-  let cachedSetupIndexByEntry: Map<Entitlement, number> | undefined;
-  const setupIndexByEntry = (): ReadonlyMap<Entitlement, number> => {
-    if (!cachedSetupIndexByEntry) {
-      cachedSetupIndexByEntry = new Map();
-      for (let i = 0; i < entries.length; i++)
-        cachedSetupIndexByEntry.set(entries[i] as Entitlement, i);
-    }
-    return cachedSetupIndexByEntry;
-  };
-  return { byPath, setupIndexByEntry };
+  return { entries, byPath };
 };
 
 const entitlementAnchorIndexReaders = new WeakMap<
@@ -218,7 +204,12 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           );
           const alike = granted.get(same) ?? [];
           if (alike.some((held) => coversEntitlement(held, entry))) continue;
-          const snapshottedAnchor = { ...anchor };
+          const snapshottedAnchor: Anchor = {
+            ...anchor,
+            resource: anchor.resource,
+            id: anchor.id,
+            ...(anchor.path === undefined ? {} : { path: anchor.path }),
+          };
           granted.set(same, [...alike, { ...entry, anchor: snapshottedAnchor }]);
           const held: Entitlement = {
             anchor: snapshottedAnchor,
@@ -257,9 +248,11 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
       }
       await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
     },
-    entitlements: (resource, action) => [
-      ...(entitlements.get(separatedKey(resource, action))?.entries ?? []),
-    ],
+    entitlements: (resource, action) =>
+      (entitlements.get(separatedKey(resource, action))?.entries ?? []).map((entry) => ({
+        ...entry,
+        anchor: { ...entry.anchor },
+      })),
     setSuperadmin: (value) => {
       isSuperadmin = value;
     },
