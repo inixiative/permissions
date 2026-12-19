@@ -1,3 +1,46 @@
+import { isPlainObject } from 'lodash-es';
+
+const keyArray = (value: unknown[], cache?: WeakMap<object, string | null>): string | null => {
+  // Reject sparse arrays, annotated arrays (extra own keys beyond 0..length-1 and length),
+  // and non-enumerable or accessor element descriptors.
+  if (Reflect.ownKeys(value).length !== value.length + 1) return null;
+  const items: string[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, i);
+    if (!descriptor?.enumerable || !('value' in descriptor)) return null;
+    const itemKey = losslessValueKey(descriptor.value, cache);
+    if (itemKey === null) return null;
+    items.push(itemKey);
+  }
+  return `[${items.join(',')}]`;
+};
+
+const keyPlainObject = (
+  value: Record<string, unknown>,
+  cache?: WeakMap<object, string | null>,
+): string | null => {
+  const keys = Object.keys(value);
+  if (Reflect.ownKeys(value).length !== keys.length) return null;
+  keys.sort();
+  const entries: string[] = [];
+  for (const key of keys) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor?.enumerable || !('value' in descriptor)) return null;
+    const entryKey = losslessValueKey(descriptor.value, cache);
+    if (entryKey === null) return null;
+    entries.push(`${JSON.stringify(key)}:${entryKey}`);
+  }
+  return `{${entries.join(',')}}`;
+};
+
+const keyRegExp = (value: RegExp): string | null => {
+  for (const key of Reflect.ownKeys(value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (key !== 'lastIndex' || !descriptor || !('value' in descriptor)) return null;
+  }
+  return `re:${JSON.stringify(value.source)}:${value.flags}`;
+};
+
 /**
  * Deterministic, lossless structural key for plain JSON-like values (plus Date, RegExp, BigInt).
  * Returns `null` for any value that `assertPlainData` would refuse (sparse arrays, arrays with
@@ -29,62 +72,13 @@ export const losslessValueKey = (
       result = Number.isNaN(value.getTime()) ? 'date:NaN' : `date:${value.toISOString()}`;
     }
   } else if (value instanceof RegExp) {
-    let cleanRegExp = true;
-    for (const key of Reflect.ownKeys(value)) {
-      const descriptor = Object.getOwnPropertyDescriptor(value, key);
-      if (key !== 'lastIndex' || !descriptor || !('value' in descriptor)) {
-        cleanRegExp = false;
-        break;
-      }
-    }
-    if (cleanRegExp) result = `re:${JSON.stringify(value.source)}:${value.flags}`;
+    result = keyRegExp(value);
   } else if (Array.isArray(value)) {
-    // Reject sparse arrays, annotated arrays (extra own keys beyond 0..length-1 and length),
-    // and non-enumerable or accessor element descriptors.
-    if (Reflect.ownKeys(value).length === value.length + 1) {
-      const items: string[] = [];
-      let ok = true;
-      for (let i = 0; i < value.length; i++) {
-        const descriptor = Object.getOwnPropertyDescriptor(value, i);
-        if (!descriptor?.enumerable || !('value' in descriptor)) {
-          ok = false;
-          break;
-        }
-        const itemKey = losslessValueKey(descriptor.value, cache);
-        if (itemKey === null) {
-          ok = false;
-          break;
-        }
-        items.push(itemKey);
-      }
-      if (ok) result = `[${items.join(',')}]`;
-    }
-  } else {
-    const prototype = Object.getPrototypeOf(value);
-    if (prototype === Object.prototype || prototype === null) {
-      const keys = Object.keys(value);
-      if (Reflect.ownKeys(value).length === keys.length) {
-        keys.sort();
-        const entries: string[] = [];
-        let ok = true;
-        for (const key of keys) {
-          const descriptor = Object.getOwnPropertyDescriptor(value, key);
-          if (!descriptor?.enumerable || !('value' in descriptor)) {
-            ok = false;
-            break;
-          }
-          const entryKey = losslessValueKey(descriptor.value, cache);
-          if (entryKey === null) {
-            ok = false;
-            break;
-          }
-          entries.push(`${JSON.stringify(key)}:${entryKey}`);
-        }
-        if (ok) result = `{${entries.join(',')}}`;
-      }
-    }
+    result = keyArray(value, cache);
+  } else if (isPlainObject(value)) {
+    result = keyPlainObject(value as Record<string, unknown>, cache);
   }
 
-  if (cache) cache.set(objectValue, result);
+  cache?.set(objectValue, result);
   return result;
 };

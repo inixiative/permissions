@@ -285,23 +285,18 @@ const reflectEntitlementGroup = <R extends string>(
   return andCondition([...kindConditions, anchorCondition, whereCondition, ownerCondition]);
 };
 
-const reflectEntitlements = <R extends string>(
-  context: ReflectionContext<R>,
+type EntitlementGroup = { representative: Entitlement; anchorIds: string[] };
+
+/** Batch entitlements that share `(anchor.resource, anchor.path, owner, where)` into one `IN` arm. */
+const groupEntitlements = (
   entitlements: readonly Entitlement[],
-  resource: R,
-  action: string,
-  at: Position,
-): Condition[] => {
-  if (entitlements.length === 0) return [];
-  if (entitlements.length === 1) {
-    const only = entitlements[0];
-    return [reflectEntitlementGroup(context, only, [only.anchor.id], resource, action, at)];
-  }
-  const groups: { representative: Entitlement; anchorIds: string[] }[] = [];
-  const byKey = new Map<string, { representative: Entitlement; anchorIds: string[] }>();
+  whereKeys: WeakMap<object, string | null>,
+): EntitlementGroup[] => {
+  const groups: EntitlementGroup[] = [];
+  const byKey = new Map<string, EntitlementGroup>();
   for (const entitlement of entitlements) {
     const whereKey =
-      entitlement.where === undefined ? '' : losslessValueKey(entitlement.where, context.whereKeys);
+      entitlement.where === undefined ? '' : losslessValueKey(entitlement.where, whereKeys);
     if (whereKey === null) {
       groups.push({ representative: entitlement, anchorIds: [entitlement.anchor.id] });
       continue;
@@ -320,7 +315,22 @@ const reflectEntitlements = <R extends string>(
     }
     group.anchorIds.push(entitlement.anchor.id);
   }
-  return groups.map(({ representative, anchorIds }) =>
+  return groups;
+};
+
+const reflectEntitlements = <R extends string>(
+  context: ReflectionContext<R>,
+  entitlements: readonly Entitlement[],
+  resource: R,
+  action: string,
+  at: Position,
+): Condition[] => {
+  if (entitlements.length === 0) return [];
+  if (entitlements.length === 1) {
+    const only = entitlements[0];
+    return [reflectEntitlementGroup(context, only, [only.anchor.id], resource, action, at)];
+  }
+  return groupEntitlements(entitlements, context.whereKeys).map(({ representative, anchorIds }) =>
     reflectEntitlementGroup(context, representative, anchorIds, resource, action, at),
   );
 };
@@ -380,15 +390,11 @@ const reflectNamedAction = <R extends string>(
     );
 
   const pinnedShape = context.pinnedRowShapes.get(at.hopPath);
+  const pinnedShapeIndex = pinnedShape ? String(rowShapes?.indexOf(pinnedShape) ?? '') : '';
   // why: finite list-item lens depth can truncate before a cycle, making results depend on activeRecursion
   const cacheKey = at.under
     ? null
-    : separatedKey(
-        String(tableKey),
-        resource,
-        action,
-        pinnedShape ? String(rowShapes?.indexOf(pinnedShape) ?? '') : '',
-      );
+    : separatedKey(String(tableKey), resource, action, pinnedShapeIndex);
   const cached = cacheKey === null ? undefined : context.reflectedActions.get(cacheKey);
   if (cached !== undefined) return cached;
 
