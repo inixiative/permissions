@@ -67,6 +67,63 @@ const validate = (entry: PermissionEntry, owner: PermixLike | undefined): void =
 
 export type InstalledGrants = 'opaque' | 'callback' | 'all' | string[];
 
+type EntryIndices = number | number[];
+
+export type EntitlementAnchorIndex = {
+  entries: readonly Entitlement[];
+  /** `anchor.path` (`undefined` for self) → `anchor.resource` → `anchor.id` → entry index(es) in `entries`, in setup order. */
+  byPath: ReadonlyMap<string | undefined, ReadonlyMap<string, ReadonlyMap<string, EntryIndices>>>;
+};
+
+type EntitlementBucket = {
+  entries: Entitlement[];
+  anchorIndex?: EntitlementAnchorIndex;
+};
+
+const indexEntitlementsByAnchor = (entries: readonly Entitlement[]): EntitlementAnchorIndex => {
+  const byPath = new Map<string | undefined, Map<string, Map<string, EntryIndices>>>();
+  for (let i = 0; i < entries.length; i++) {
+    const { resource, id, path } = (entries[i] as Entitlement).anchor;
+    let byResource = byPath.get(path);
+    if (!byResource) {
+      byResource = new Map();
+      byPath.set(path, byResource);
+    }
+    let byId = byResource.get(resource);
+    if (!byId) {
+      byId = new Map();
+      byResource.set(resource, byId);
+    }
+    const entryIndices = byId.get(id);
+    if (entryIndices === undefined) {
+      byId.set(id, i);
+    } else if (typeof entryIndices === 'number') {
+      byId.set(id, [entryIndices, i]);
+    } else {
+      entryIndices.push(i);
+    }
+  }
+  return { entries, byPath };
+};
+
+const entitlementAnchorIndexReaders = new WeakMap<
+  object,
+  (resource: string, action: string) => EntitlementAnchorIndex | null
+>();
+
+/**
+ * Look up the lazy anchor index for `(resource, action)` on a permix created by `createPermissions`:
+ * - `undefined`: generic `PermixLike` (caller falls back to `permix.entitlements`)
+ * - `null`: no entitlements for `(resource, action)` on this permix
+ * - `EntitlementAnchorIndex`: indexed entitlements for this `(resource, action)` bucket.
+ */
+export const entitlementAnchorIndexOf = (
+  permix: PermixLike,
+  resource: string,
+  action: string,
+): EntitlementAnchorIndex | null | undefined =>
+  entitlementAnchorIndexReaders.get(originOf(permix))?.(resource, action);
+
 const grantReaders = new WeakMap<object, (resource: string, action: string) => InstalledGrants>();
 
 /** Inspect the grants installed on a permix created by `createPermissions` without invoking callbacks. */
@@ -109,7 +166,7 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
   let isSuperadmin = false;
   let accumulated: PermissionState = {};
   const idGrants = new Map<string, Set<string>>();
-  let entitlements = new Map<string, Entitlement[]>();
+  let entitlements = new Map<string, EntitlementBucket>();
   let granted = new Map<string, EntitlementEntry[]>();
 
   const handle: Permix<Action> = {
@@ -137,19 +194,32 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
         if (isEntitlement(entry)) {
           const { resource, anchor, where, actions, ref, grantsBelow } = entry;
           const owner = options?.owner as PermixLike;
+          const snapshottedAnchor: Anchor = {
+            resource: anchor.resource,
+            id: anchor.id,
+            ...(anchor.path === undefined ? {} : { path: anchor.path }),
+          };
+          const snapshottedEntry: EntitlementEntry = {
+            resource,
+            anchor: snapshottedAnchor,
+            actions,
+            ...(where === undefined ? {} : { where }),
+            ...(ref === undefined ? {} : { ref }),
+            ...(grantsBelow === true ? { grantsBelow } : {}),
+          };
           // Two rows alike but for their ref are two rows.
           const same = separatedKey(
             String(permixId(owner)),
             resource,
-            JSON.stringify(anchor),
+            JSON.stringify(snapshottedAnchor),
             JSON.stringify(where),
             ref,
           );
           const alike = granted.get(same) ?? [];
-          if (alike.some((held) => coversEntitlement(held, entry))) continue;
-          granted.set(same, [...alike, entry]);
+          if (alike.some((held) => coversEntitlement(held, snapshottedEntry))) continue;
+          granted.set(same, [...alike, snapshottedEntry]);
           const held: Entitlement = {
-            anchor,
+            anchor: snapshottedAnchor,
             where,
             actions,
             owner,
@@ -159,9 +229,13 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           for (const [action, value] of Object.entries(actions)) {
             if (value !== true) continue;
             const key = separatedKey(resource, action);
-            const list = entitlements.get(key);
-            if (list) list.push(held);
-            else entitlements.set(key, [held]);
+            const bucket = entitlements.get(key);
+            if (bucket) {
+              bucket.entries.push(held);
+              bucket.anchorIndex = undefined;
+            } else {
+              entitlements.set(key, { entries: [held] });
+            }
           }
           continue;
         }
@@ -181,15 +255,24 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
       }
       await permix.setup(accumulated as Parameters<typeof permix.setup>[0]);
     },
-    entitlements: (resource, action) => [
-      ...(entitlements.get(separatedKey(resource, action)) ?? []),
-    ],
+    entitlements: (resource, action) =>
+      (entitlements.get(separatedKey(resource, action))?.entries ?? []).map((entry) => ({
+        ...entry,
+        anchor: { ...entry.anchor },
+      })),
     setSuperadmin: (value) => {
       isSuperadmin = value;
     },
     isSuperadmin: () => isSuperadmin,
     getJSON: () => permix.dehydrate() as Record<string, Record<string, boolean>>,
   };
+
+  entitlementAnchorIndexReaders.set(handle, (resource, action) => {
+    const bucket = entitlements.get(separatedKey(resource, action));
+    if (!bucket) return null;
+    bucket.anchorIndex ??= indexEntitlementsByAnchor(bucket.entries);
+    return bucket.anchorIndex;
+  });
 
   grantReaders.set(handle, (resource, action) => {
     if (isSuperadmin) return 'all';

@@ -1,20 +1,42 @@
+import { own } from '@inixiative/field-map';
 import { isEqual } from 'lodash-es';
 import { actionsEntryHolds } from './actionsEntryHolds';
 import type { EntitlementEntry } from './permix';
 
-/** Whether `held` makes `entry` redundant: identical (`grantsBelow` included) aside from `held` holding every action `entry` does. */
+/** True when `held` grants everything `entry` grants — same resource, anchor, `where` and `grantsBelow`, and every action `entry` holds. */
 export const coversEntitlement = (held: EntitlementEntry, entry: EntitlementEntry): boolean =>
   held.resource === entry.resource &&
+  (held.grantsBelow === true) === (entry.grantsBelow === true) &&
   isEqual(held.anchor, entry.anchor) &&
   isEqual(held.where, entry.where) &&
-  (held.grantsBelow === true) === (entry.grantsBelow === true) &&
-  actionsEntryHolds(entry).every((action) => held.actions[action] === true);
+  actionsEntryHolds(entry).every((action) => own(held.actions, action) === true);
 
-/** `entries` without the redundant ones: the first of identical entries, and none another covers. */
-export const withoutRedundantEntitlements = <E extends EntitlementEntry>(entries: E[]): E[] =>
-  entries.filter((entry, i) =>
-    entries.every(
-      (other, j) =>
-        i === j || !coversEntitlement(other, entry) || (coversEntitlement(entry, other) && i < j),
-    ),
-  );
+/** Drop any entry another covers; of identical ones keep the first. Order is preserved. */
+export const withoutRedundantEntitlements = <E extends EntitlementEntry>(entries: E[]): E[] => {
+  if (entries.length <= 1) return [...entries];
+  const buckets = new Map<string, number[]>();
+  const dropped = new Set<number>();
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[i] as E;
+    const key = JSON.stringify([
+      entry.resource,
+      entry.anchor.resource,
+      entry.anchor.path ?? null,
+      entry.anchor.id,
+      entry.grantsBelow === true,
+    ]);
+    const bucket = buckets.get(key) ?? [];
+    if (bucket.some((j) => coversEntitlement(entries[j] as E, entry))) {
+      dropped.add(i);
+      continue;
+    }
+    const kept = bucket.filter((j) => {
+      const covered = coversEntitlement(entry, entries[j] as E);
+      if (covered) dropped.add(j);
+      return !covered;
+    });
+    kept.push(i);
+    buckets.set(key, kept);
+  }
+  return dropped.size ? entries.filter((_, i) => !dropped.has(i)) : [...entries];
+};
