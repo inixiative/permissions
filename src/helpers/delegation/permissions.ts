@@ -20,31 +20,34 @@ const installPermissionGroups = async <Action extends string>(
   permix: Permix<Action>,
   permissions: Permissions<Action>,
   built: BuiltOwners,
-  added: Permissions[],
+  addedOwners: Permissions[],
 ): Promise<void> => {
   for (const { entries, owner } of permissions)
-    await permix.setup(entries, owner ? { owner: await ownerOf(owner, built, added) } : undefined);
+    await permix.setup(
+      entries,
+      owner ? { owner: await ownerOf(owner, built, addedOwners) } : undefined,
+    );
 };
 
 const ownerOf = async (
   owner: Permissions,
   built: BuiltOwners,
-  added: Permissions[],
+  addedOwners: Permissions[],
 ): Promise<PermixLike> => {
   const held = built.get(owner);
   if (held === building) return createPermissions();
   if (held) return held;
   built.set(owner, building);
-  added.push(owner);
+  addedOwners.push(owner);
   const permix = createPermissions();
-  await installPermissionGroups(permix, owner, built, added);
+  await installPermissionGroups(permix, owner, built, addedOwners);
   built.set(owner, permix);
   return permix;
 };
 
 const withExclusiveBuiltOwners = async <T>(
   built: BuiltOwners,
-  fn: (added: Permissions[]) => Promise<T>,
+  fn: (addedOwners: Permissions[]) => Promise<T>,
 ): Promise<T> => {
   if (activeBuiltOwners.has(built)) {
     throw new Error(
@@ -52,11 +55,11 @@ const withExclusiveBuiltOwners = async <T>(
     );
   }
   activeBuiltOwners.add(built);
-  const added: Permissions[] = [];
+  const addedOwners: Permissions[] = [];
   try {
-    return await fn(added);
+    return await fn(addedOwners);
   } catch (error) {
-    for (const owner of added) built.delete(owner);
+    for (const owner of addedOwners) built.delete(owner);
     throw error;
   } finally {
     activeBuiltOwners.delete(built);
@@ -75,16 +78,15 @@ export const installPermissions = async <Action extends string>(
   permissions: Permissions<Action>,
   built: BuiltOwners = new Map(),
 ): Promise<void> =>
-  withExclusiveBuiltOwners(built, (added) =>
-    installPermissionGroups(permix, permissions, built, added),
+  withExclusiveBuiltOwners(built, (addedOwners) =>
+    installPermissionGroups(permix, permissions, built, addedOwners),
   );
 
 export const permixOf = async <Action extends string = string>(
   permissions: Permissions<Action>,
   built: BuiltOwners = new Map(),
-): Promise<Permix<Action>> =>
-  withExclusiveBuiltOwners(built, async (added) => {
-    const permix = createPermissions<Action>();
-    await installPermissionGroups(permix, permissions, built, added);
-    return permix;
-  });
+): Promise<Permix<Action>> => {
+  const permix = createPermissions<Action>();
+  await installPermissions(permix, permissions, built);
+  return permix;
+};

@@ -566,8 +566,18 @@ describe('entitlement anchor index', () => {
       space: { id: 'same-id' },
     };
     expect(check(holder, { resource: 'db:Document', record: doc }, 'read')).toBe(true);
-    // Mutating the caller's anchor object after setup does not desync the anchor index or stored entries.
+    // Mutating the caller's anchor object after setup does not desync the anchor index, stored entries, or setup dedupe.
     mutableAnchor.id = 'mutated-id';
+    await holder.setup(
+      {
+        resource: 'db:Document',
+        anchor: { resource: 'db:Space', id: 'same-id', path: 'space' },
+        actions: { read: true },
+        ref: 'leaf-space',
+      },
+      { owner: midOwner },
+    );
+    expect(holder.entitlements('db:Document', 'read')).toHaveLength(2);
     expect(paths(holder, { resource: 'db:Document', record: doc }, 'read')).toEqual(
       paths(asGenericPermix(holder), { resource: 'db:Document', record: doc }, 'read'),
     );

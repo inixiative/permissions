@@ -89,32 +89,33 @@ const indexEntitlementsByAnchor = (entries: readonly Entitlement[]): Entitlement
   for (let i = 0; i < entries.length; i++) {
     const entry = entries[i] as Entitlement;
     const { anchor } = entry;
-    let resourceMap = byPath.get(anchor.path);
-    if (!resourceMap) {
-      resourceMap = new Map();
-      byPath.set(anchor.path, resourceMap);
+    let byResource = byPath.get(anchor.path);
+    if (!byResource) {
+      byResource = new Map();
+      byPath.set(anchor.path, byResource);
     }
-    let idMap = resourceMap.get(anchor.resource);
-    if (!idMap) {
-      idMap = new Map();
-      resourceMap.set(anchor.resource, idMap);
+    let byId = byResource.get(anchor.resource);
+    if (!byId) {
+      byId = new Map();
+      byResource.set(anchor.resource, byId);
     }
-    const existing = idMap.get(anchor.id);
+    const existing = byId.get(anchor.id);
     if (existing === undefined) {
-      idMap.set(anchor.id, entry);
+      byId.set(anchor.id, entry);
     } else if (Array.isArray(existing)) {
       existing.push(entry);
     } else {
-      idMap.set(anchor.id, [existing, entry]);
+      byId.set(anchor.id, [existing, entry]);
     }
   }
-  let cachedOrder: Map<Entitlement, number> | undefined;
+  let cachedSetupIndexByEntry: Map<Entitlement, number> | undefined;
   const setupIndexByEntry = (): ReadonlyMap<Entitlement, number> => {
-    if (!cachedOrder) {
-      cachedOrder = new Map();
-      for (let i = 0; i < entries.length; i++) cachedOrder.set(entries[i] as Entitlement, i);
+    if (!cachedSetupIndexByEntry) {
+      cachedSetupIndexByEntry = new Map();
+      for (let i = 0; i < entries.length; i++)
+        cachedSetupIndexByEntry.set(entries[i] as Entitlement, i);
     }
-    return cachedOrder;
+    return cachedSetupIndexByEntry;
   };
   return { byPath, setupIndexByEntry };
 };
@@ -134,10 +135,8 @@ export const entitlementAnchorIndexOf = (
   permix: PermixLike,
   resource: string,
   action: string,
-): EntitlementAnchorIndex | null | undefined => {
-  const reader = entitlementAnchorIndexReaders.get(originOf(permix));
-  return reader ? reader(resource, action) : undefined;
-};
+): EntitlementAnchorIndex | null | undefined =>
+  entitlementAnchorIndexReaders.get(originOf(permix))?.(resource, action);
 
 const grantReaders = new WeakMap<object, (resource: string, action: string) => InstalledGrants>();
 
@@ -219,9 +218,10 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
           );
           const alike = granted.get(same) ?? [];
           if (alike.some((held) => coversEntitlement(held, entry))) continue;
-          granted.set(same, [...alike, entry]);
+          const snapshottedAnchor = { ...anchor };
+          granted.set(same, [...alike, { ...entry, anchor: snapshottedAnchor }]);
           const held: Entitlement = {
-            anchor: { ...anchor },
+            anchor: snapshottedAnchor,
             where,
             actions,
             owner,
