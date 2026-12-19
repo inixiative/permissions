@@ -1,7 +1,7 @@
 import { separatedKey } from '@inixiative/field-map';
 import { andCondition, type Condition, orCondition } from '@inixiative/json-rules';
 import { type Algebra, booleanAlgebra } from '../algebra';
-import { losslessValueKey } from '../losslessValueKey';
+import { canonicalKey } from '../canonicalKey';
 
 /**
  * One direct grant tested on an actor's `permix`:
@@ -57,11 +57,11 @@ const requirementKey = <R extends string>(
   if ('grant' in item) {
     result = `G:${grantKey(item.grant)}`;
   } else if ('rule' in item) {
-    const ruleKey = losslessValueKey(item.rule, caches.conditions);
+    const ruleKey = canonicalKey(item.rule, caches.conditions);
     result = ruleKey === null ? null : `R:${ruleKey}`;
-  } else {
+  } else if ('any' in item || 'all' in item) {
     const kind = 'any' in item ? 'any' : 'all';
-    const children = groupChildrenOf(item, kind) ?? [];
+    const children = 'any' in item ? item.any : item.all;
     const parts: string[] = [];
     for (const child of children) {
       const childKey = requirementKey(child, caches);
@@ -73,6 +73,9 @@ const requirementKey = <R extends string>(
     }
     parts.sort();
     result = JSON.stringify([kind, ...parts]);
+  } else {
+    caches.requirements.set(item, null);
+    return null;
   }
   caches.requirements.set(item, result);
   return result;

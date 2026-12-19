@@ -17,6 +17,7 @@ import {
 } from '../additionalRules';
 import { anchorPathRelations } from '../anchorPath';
 import { bridgeHop } from '../bridgeHop';
+import { canonicalKey } from '../canonicalKey';
 import { entitlementsForAction } from '../entitled';
 import { holdsOnSuppliedList } from '../evaluate';
 import { answerOnce } from '../freezeThenJudgeOnce';
@@ -28,7 +29,6 @@ import {
   whyEntitlementWhereLeavesLens,
   whyRelationPathCannotBeWalked,
 } from '../lens';
-import { losslessValueKey } from '../losslessValueKey';
 import { grantsOf } from '../permix';
 import { reflectCondition } from '../reflectCondition';
 import { type InvalidStoredRule, ReflectionRefusal } from '../reflectionErrors';
@@ -84,9 +84,9 @@ type ReflectionContext<R extends string> = {
   whereKeys: WeakMap<object, string | null>;
   activeRecursion: Set<string>;
   activeAtHop: Set<string>;
-  /** Monotonic count of `activeAtHop` entitlement guard cutoffs in this reflection call; an action
-   *  result is cached only when this count did not advance during its evaluation. */
-  hopGuardHits: number;
+  /** Monotonic count of `activeAtHop` entitlement owner-loop cutoffs in this reflection call; an
+   *  action result is cached only when this count did not advance during its evaluation. */
+  ownerHopCutoffs: number;
 };
 
 const prefixedConditionFor = <R extends string>(
@@ -216,7 +216,7 @@ const reflectEntitlementGroup = <R extends string>(
     action,
   );
   if (context.activeAtHop.has(ownerHopKey)) {
-    context.hopGuardHits += 1;
+    context.ownerHopCutoffs += 1;
     return false;
   }
 
@@ -287,7 +287,7 @@ const reflectEntitlementGroup = <R extends string>(
 
 type EntitlementGroup = { representative: Entitlement; anchorIds: string[] };
 
-/** Batch entitlements that share `(anchor.resource, anchor.path, owner, where)` into one `IN` arm. */
+/** Group entitlements that share `(anchor.resource, anchor.path, owner, where)` into one `in` condition. */
 const groupEntitlements = (
   entitlements: readonly Entitlement[],
   whereKeys: WeakMap<object, string | null>,
@@ -296,7 +296,7 @@ const groupEntitlements = (
   const byKey = new Map<string, EntitlementGroup>();
   for (const entitlement of entitlements) {
     const whereKey =
-      entitlement.where === undefined ? '' : losslessValueKey(entitlement.where, whereKeys);
+      entitlement.where === undefined ? '' : canonicalKey(entitlement.where, whereKeys);
     if (whereKey === null) {
       groups.push({ representative: entitlement, anchorIds: [entitlement.anchor.id] });
       continue;
@@ -390,15 +390,17 @@ const reflectNamedAction = <R extends string>(
     );
 
   const pinnedShape = context.pinnedRowShapes.get(at.hopPath);
-  const pinnedShapeIndex = pinnedShape ? String(rowShapes?.indexOf(pinnedShape) ?? '') : '';
+  const pinnedShapeIndex = pinnedShape ? (rowShapes?.indexOf(pinnedShape) ?? -1) : null;
   // why: finite list-item lens depth can truncate before a cycle, making results depend on activeRecursion
-  const cacheKey = at.under
-    ? null
-    : separatedKey(String(tableKey), resource, action, pinnedShapeIndex);
-  const cached = cacheKey === null ? undefined : context.reflectedActions.get(cacheKey);
+  let actionCacheKey: string | null = null;
+  if (!at.under && (pinnedShapeIndex === null || pinnedShapeIndex >= 0)) {
+    const pinnedTag = pinnedShapeIndex === null ? '' : String(pinnedShapeIndex);
+    actionCacheKey = separatedKey(String(tableKey), resource, action, pinnedTag);
+  }
+  const cached = actionCacheKey === null ? undefined : context.reflectedActions.get(actionCacheKey);
   if (cached !== undefined) return cached;
 
-  const guardHitsBefore = context.hopGuardHits;
+  const ownerHopCutoffsBefore = context.ownerHopCutoffs;
   context.activeRecursion.add(recursionKey);
   context.activeAtHop.add(hopKey);
   try {
@@ -467,8 +469,8 @@ const reflectNamedAction = <R extends string>(
       ...rowRuleArms,
       ...reflectEntitlements(context, entitlements, resource, action, at),
     ]);
-    if (cacheKey !== null && context.hopGuardHits === guardHitsBefore) {
-      context.reflectedActions.set(cacheKey, condition);
+    if (actionCacheKey !== null && context.ownerHopCutoffs === ownerHopCutoffsBefore) {
+      context.reflectedActions.set(actionCacheKey, condition);
     }
     return condition;
   } finally {

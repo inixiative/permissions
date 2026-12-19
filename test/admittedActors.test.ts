@@ -1492,13 +1492,13 @@ describe('makeRebacAdmittedActors', () => {
         ],
       },
     );
-    // `{ rel: 'space', action: 'own' }` subsumes both `{ all: [..., actorIsUser] }` branches.
+    // `{ rel: 'space', action: 'own' }` absorbs both `{ all: [..., actorIsUser] }` branches.
     expect(result.requirement).toEqual({
       grant: { resource: 'db:Space', action: 'own', id: 's1' },
     });
   });
 
-  test('nested requirement deduplication is immune to comma/paren delimiter collisions in IDs', () => {
+  test('nested requirement deduplication is immune to comma/parenthesis delimiter collisions in IDs', () => {
     const spaceA = {
       id: 's1),all(G:a',
       organizationId: 'o1',
