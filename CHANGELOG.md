@@ -1,3 +1,8 @@
+## 1.2.0 — optimize reflection and simplify reflected conditions (`@inixiative/json-rules@^4.12.0`)
+
+- **Requires `@inixiative/json-rules` `^4.12.0`** and runs `simplifyCondition` on reflected conditions in `makeRebacAdmittedRecords`, `makeRebacAdmittedActors`, and `requirementAlgebra` (dropping redundant `exists` checks, merging same-field `equals`/`in` membership, factoring common conjuncts, tightening intervals, and collapsing contradictions to `false`).
+- **Entitlement grouping & reflection memoization (`#58`):** groups entitlements sharing `(anchor.resource, anchor.path, owner, where)` into one `in` condition, memoizes reflected named actions (safely guarded by `ownerHopCutoffs`, `pinnedRowShapes`, and `!at.under`) and prefixed conditions (`answerOnce`), deduplicates nested `ActorRequirement` branches with boolean absorption (`A ∨ (A ∧ B) → A`), and keys structural values through `canonicalKey` (failing closed on custom prototypes, builtin subclasses, reparented builtins, sparse/annotated arrays, accessors, and cycles).
+
 ## 1.1.0 — `relationDelegationResources` and `resourceDelegationActions` (Breaking)
 
 Breaking rename (no compatibility alias; `1.0.0` is pre-users):

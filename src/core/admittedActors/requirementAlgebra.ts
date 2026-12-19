@@ -1,5 +1,10 @@
 import { separatedKey } from '@inixiative/field-map';
-import { andCondition, type Condition, orCondition } from '@inixiative/json-rules';
+import {
+  andCondition,
+  type Condition,
+  orCondition,
+  simplifyCondition,
+} from '@inixiative/json-rules';
 import { type Algebra, booleanAlgebra } from '../algebra';
 import { canonicalKey } from '../canonicalKey';
 
@@ -136,7 +141,7 @@ const foldRequirement = <R extends string>(
 
   for (const branch of branches) if (push(branch())) return absorber;
   if (rules.length) {
-    const combined = combineRules(rules);
+    const combined = simplifyCondition(combineRules(rules));
     if (combined === absorber) return absorber;
     if (combined !== identity) {
       const ruleItem: ActorRequirement<R> = { rule: combined };

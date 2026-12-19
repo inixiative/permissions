@@ -5,6 +5,7 @@ import {
   listFields,
   orCondition,
   pathSegments,
+  simplifyCondition,
 } from '@inixiative/json-rules';
 import { reflectCondition, stripCurrentScope } from '../reflectCondition';
 import type { ResolvedSchemaMap } from '../schemaMap';
@@ -72,8 +73,9 @@ export const reflectSuppliedList = <R extends string>(
     return false;
   };
 
-  const itemCondition = reflectItem(rule.condition, `${resource}.${rule.rel}`);
+  const rawItemCondition = reflectItem(rule.condition, `${resource}.${rule.rel}`);
   if (allGiven) return 'given';
+  const itemCondition = simplifyCondition(rawItemCondition);
   if (itemCondition === false) return false;
   return {
     rule: {

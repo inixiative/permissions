@@ -9,6 +9,7 @@ import {
   pathSegments,
   prefixConditionFields,
   type RuleValue,
+  simplifyCondition,
 } from '@inixiative/json-rules';
 import {
   additionalRuleMapsFor,
@@ -497,15 +498,11 @@ export const reflectRule = <R extends string>(
       return holdsOnSuppliedList(rule, suppliedRowFor(context, resource));
     const walked = walkListPath(context.schemaMap, resource, rule.rel);
     if ('code' in walked) return false;
-    const itemCondition = reflectRule(
-      context,
-      permix,
-      walked.listRelation.resource as R,
-      rule.condition,
-      {
+    const itemCondition = simplifyCondition(
+      reflectRule(context, permix, walked.listRelation.resource as R, rule.condition, {
         hopPath: at.hopPath ? `${at.hopPath}.${rule.rel}[]` : `${rule.rel}[]`,
         under: walked.under,
-      },
+      }),
     );
     if (itemCondition === false) return false;
     return {

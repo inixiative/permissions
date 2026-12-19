@@ -1552,4 +1552,69 @@ describe('makeRebacAdmittedActors', () => {
       ],
     });
   });
+
+  test('simplifies residual actor rules via json-rules simplifyCondition (merges membership and collapses contradictions)', () => {
+    const space = { id: 's1', organizationId: 'o1', organization: { id: 'o1', slug: 'acme' } };
+    const contact = { id: 'c1', integrationId: 'int-42', spaceId: 's1', space };
+
+    const merged = admittedActors(
+      { resource: 'db:Contact', record: contact },
+      {
+        any: [
+          { rule: { field: 'actor:Acting.model', operator: Operator.equals, value: 'User' } },
+          { rule: { field: 'actor:Acting.model', operator: Operator.equals, value: 'Token' } },
+        ],
+      },
+    );
+    expect(merged.requirement).toEqual({
+      rule: {
+        field: 'actor:Acting.model',
+        operator: Operator.in,
+        value: ['User', 'Token'],
+        caseInsensitive: false,
+      },
+    });
+
+    const impossible = admittedActors(
+      { resource: 'db:Contact', record: contact },
+      {
+        all: [
+          {
+            rule: {
+              field: 'actor:Acting.model',
+              operator: Operator.equals,
+              value: 'User',
+              coerceType: 'String',
+            },
+          },
+          {
+            rule: {
+              field: 'actor:Acting.model',
+              operator: Operator.equals,
+              value: 'Token',
+              coerceType: 'String',
+            },
+          },
+        ],
+      },
+    );
+    expect(impossible.requirement).toBe(false);
+    expect(impossible.entitlementCandidates).toEqual([]);
+
+    const impossibleSuppliedList = admittedActors(
+      { resource: 'db:Contact', record: contact },
+      {
+        rel: 'actor:User.devices',
+        arrayOperator: 'any',
+        condition: {
+          all: [
+            { rule: { field: 'trusted', operator: Operator.equals, value: true } },
+            { rule: { field: 'trusted', operator: Operator.equals, value: false } },
+          ],
+        },
+      },
+    );
+    expect(impossibleSuppliedList.requirement).toBe(false);
+    expect(impossibleSuppliedList.entitlementCandidates).toEqual([]);
+  });
 });
