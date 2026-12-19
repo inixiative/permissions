@@ -1,36 +1,44 @@
 # How it compares
 
-`@inixiative/permissions` is a small, MIT-licensed TypeScript library. It decides on your own records, in your own process, from rules that are plain JSON. Everything below is about what that changes compared with the systems teams usually reach for. Each cell cites the system's own docs (checked 2026-10-31).
+A tenant wants everyone who can read an organization to have access to one of its documents. The app already knows about the document’s `organization` relation and both `read` actions. An authorized editor can save this JSON in that document’s `permissionRules` field.
 
-## In short
+```json
+{ "read": { "rel": "organization", "action": "read" } }
+```
 
-- **No second store.** The Zanzibar family (SpiceDB, OpenFGA, Permify) and Oso Cloud keep their own copy of your relationships, and you keep it in sync. Here a check reads the records you already have. Nothing to dual-write, no consistency tokens, nothing to reconcile.
-- **Rules are data, down to one record.** Every system lets an operator change the policy at runtime. Here a tenant can also write a rule on one of its own records, validated before it is saved, and the rule can only widen access. Policy can grow per tenant instead of being one global document.
-- **Delegation that stays honest.** Every entitlement is backed by whoever granted it, and every check asks again whether that grantor still allows the action on that record, up the whole chain and across tenant boundaries. Demote anyone in the chain and everything they handed on stops on the next request, with nothing to clean up. None of the systems here documents this.
-- **Granting is checked by the same rules.** Whether you may hand an entitlement on is decided by the same check, on a stand-in for every record the grant would reach. You can only grant what you could do on all of it.
-- **Positive by design.** There are no deny rules. You narrow by composing a stricter rule, so there is no deny-versus-allow conflict to resolve, and a validated rule can never pass because a relation wasn't loaded.
-- **Tiny.** The core is about 2,500 lines; delegation and hydration helpers are about 300 more. You can read all of it.
+The app uses `makeRebacCheck` to authorize the edit on the document (for example, its `manage` action), then calls `validateActionRule` before saving the rule. The next check with fresh data follows the document’s current organization. Nobody has to edit a YAML file, publish a policy bundle or redeploy the app. The row rule adds a way to read this document. Removing it leaves every independent way to read the document intact.
 
-## The table
+**The policy is serializable.** Schema rules, role grants, entitlements and row rules can all live as JSON in your database. Several systems below support runtime updates too. The useful distinction is what a tenant can express in the data itself, down to a rule on one record.
 
-Columns: this library, SpiceDB, OpenFGA, Permify, Cedar and AWS Verified Permissions, Oso Cloud, Cerbos, Casbin, CASL, OPA.
+## Three questions from the same rules
+
+| Question | Result for this example |
+| --- | --- |
+| Can Alice read this document? | [A yes or no](./README.md#the-check-engine). If Alice can read its organization, the row rule admits her. |
+| Which documents can Alice read? | [A database filter for supported rules](./README.md#querying-what-can-i-read-makerebacadmittedrecords). With the stored rule shapes supplied, the Prisma filter can match this document through its organization. |
+| Who can read this document? | [An actor requirement and entitlement candidates](./README.md#querying-who-can-read-this-record-makerebacadmittedactors). If both actions otherwise require grants, a grant to read the document **or** its organization qualifies. The app confirms delegated access on the document and adds superadmins separately. |
+
+Suppose Alice [grants Bob an entitlement](./README.md#granting-one) to read the document. If Alice loses the action on this document, the next check with fresh data stops admitting Bob through Alice. If Bob can still read the organization himself, the row rule still admits him.
+
+## Feature comparison
+
+The lookup rows distinguish a list of results from a condition the app can use to find them. The delegation row compares built-in checks. “Custom” means the cited API leaves that behavior to the application or policy author.
 
 | Capability | @inixiative/permissions | SpiceDB | OpenFGA | Permify | Cedar / AVP | Oso Cloud | Cerbos | Casbin | CASL | OPA |
 |---|---|---|---|---|---|---|---|---|---|---|
 | Runs in your process, no service | Yes | No, centralized service [S1] | No, server [O1] | No, centralized service [P1] | Cedar yes [C1]; AVP hosted API [C9] | No; service in every model [X1] | Service or sidecar [R1]; in-process ePDP is Hub, commercial [R2] | Yes; server optional [B1] | Yes [L1] | Sidecar, Go library or Wasm [A1][A2] |
-| Decides on your own rows, no second store | Yes (hydrated records, `loadMany` you own) | No; tuples, 2PC dual write [S2] | No; tuples via Write API [O2] | No; CDC pipeline recommended [P2] | Entities passed per request [C2] | Facts store; dual writes plus reconciliation, or Local Authorization with bindings [X2][X3] | Attributes passed per request [R1] | Policy rows via adapters [B2] | Rules built from your data per request [L2] | Data pushed, eventually consistent [A3] |
-| Rules are JSON | Yes | DSL [S3] | JSON model, DSL compiles to it [O3] | DSL [P3] | DSL, JSON format exists [C3] | Polar text [X4] | YAML [R3] | conf plus rows [B4] | Yes, raw rules [L4] | Rego text; data JSON [A5] |
+| Decides on your own rows, no second store | Yes (hydrated records, `loadMany` you own) | No, relationship tuples [S2] | No; tuples via Write API [O2] | No; CDC pipeline recommended [P2] | Entities passed per request [C2] | Facts store; dual writes plus reconciliation, or Local Authorization with bindings [X2][X3] | Attributes passed per request [R1] | Policy rows via adapters [B2] | Rules built from your data per request [L2] | Request input [A1] or bundled data [A3] |
+| Rules are JSON | Yes | DSL [S3] | JSON model, DSL compiles to it [O3] | DSL [P3] | DSL, JSON format exists [C3] | Polar text [X4] | YAML or JSON [R15] | conf plus rows [B4] | Yes, raw rules [L4] | Rego text; data JSON [A5] |
 | Model or policy changed at runtime | Yes | WriteSchema [S3] | New immutable model version [O4] | WriteSchema [P3] | AVP policy API [C10] | Policy API [X4] | Reload drivers, Admin API [R3] | Adapters, watchers [B3] | Yes [L2] | Policy API, bundles [A4] |
 | A tenant writes a rule on one record, validated, can only widen | Yes | Caveat params per tuple; logic in schema [S4] | Condition params per tuple; logic in model [O5] | Attribute values per record; logic in schema [P5] | Template-linked policy per record; any Cedar logic incl. forbid [C5][C10] | Fact per record; logic in global policy [X6] | No; pass state as attributes [R8] | Not documented [B5] | Conditions per ability, not stored per record [L1] | Not a named feature [A7] |
-| Nested boolean of relation, attribute and actor conditions | Yes, recursive `any`/`all` | Yes, with caveats [S3][S4] | Yes [O3][O5] | Yes [P5] | Yes, `in` hierarchy, no recursion [C4][C15] | Yes [X15] | Yes, CEL; no relations [R5][R6] | One matcher expression [B4] | No `$and`/`$or` in a condition; no joins [L5][L6] | Yes [A5] |
+| Nested boolean of relation, attribute and actor conditions | Yes, recursive `any`/`all` | Yes, with caveats [S3][S4] | Yes [O3][O5] | Yes [P5] | Yes, `in` hierarchy, no recursion [C4][C15] | Yes [X15] | Yes, CEL; no relations [R5][R6] | One matcher expression [B4] | Matcher-dependent. Prisma supports relation filters and `AND` [L9] | Yes [A5] |
 | A relation condition asks the related record's own rule | Yes (`{ rel, action }`) | Arrows on objects; not on a subject's permission [S3] | Tuple-to-userset [O11] | Yes, relations [P6] | `in` on a passed hierarchy [C2] | Yes, via facts and rules [X6] | No relations [R1] | No | No | Written by hand [A5] |
-| Entitlement re-checked against its grantor at every use | Yes | No; usersets resolve membership, not the grantor [S3] | No [O11] | No [P6] | No [C4] | No; impersonation and custom roles are static facts [X8][X7] | No [R8] | No; static inheritance [B7] | No [L1] | Not a feature [A5] |
-| Grant-time check derived from the read-time rules | Yes | No; API credential [S2] | No [O2] | No [P5] | No; IAM [C10] | No [X10] | n/a, stateless | No | No | No |
-| Negation | No, by design: you restrict by adding a condition (`all`), not by a deny that has to win a conflict | Exclusion [S3] | `but not` [O3] | `not` [P6] | `forbid`, `unless` [C4] | `not` on one fact [X5] | DENY, `!` [R7] | deny-override [B6] | `cannot` [L4] | `not` [A5] |
-| Reverse lookup today | Yes (`makeRebacAdmittedRecords` → `json-rules` `Condition`) | Id lists; about 10k cap guidance [S5] | Id lists; 1,000 default, 3 s [O7][O8] | Id lists, paged 100 [P7] | Batch of 30 pre-enumerated pairs [C11]; Cedar partial eval experimental [C7] | Ids (`list`) or SQL WHERE (`list_local`) [X9] | Query plan AST, ORM adapters [R9][R10] | Implicit permission rows [B8] | Prisma `where` via `accessibleBy` [L7] | Compile API, partial eval [A4] |
-| Compiles rules to a DB query | Yes (`toPrisma` and `toWhereSql` via `@inixiative/json-rules`) | No | No | No | Experimental [C7] | Yes, `list_local` [X9] | Yes, adapters [R10] | No | Yes [L7] | Partial eval [A4] |
+| [Delegation](./README.md#entitlements) | Same rules check the proposed grant and each grantor’s current authority at use | Custom [S2][S3] | Custom [O2][O11] | Custom [P5][P6] | Custom [C4][C10] | Custom [X7][X8][X10] | Custom [R8] | Custom [B7] | Custom [L1] | Custom [A5] |
+| Negation | Positive rules, narrow with `all` | Exclusion [S3] | `but not` [O3] | `not` [P6] | `forbid`, `unless` [C4] | `not` on one fact [X5] | DENY, `!` [R7] | deny-override [B6] | `cannot` [L4] | `not` [A5] |
+| Actor → records | `makeRebacAdmittedRecords` builds a reflector for Prisma and supported SQL filters | LookupResources [S5] | ListObjects [O7] | Lookup Entity [P7] | Cedar unknown resource [C16], AVP checks supplied pairs [C11] | `list` or local SQL [X9][X17] | PlanResources and adapters [R9][R10] | Implicit permission rows [B8] | Prisma `accessibleBy` [L7] | Unknown resource, SQL for supported rules [A11] |
+| Record → actors | `makeRebacAdmittedActors` builds a reflector for the requirement and entitlement candidates | LookupSubjects [S5] | ListUsers [O7] | Lookup Subject [P10] | Cedar unknown principal [C16], AVP checks supplied pairs [C11] | Query with a variable actor [X16] | PlanResources takes a known principal [R9] | Go checks candidate users [B13] | `accessibleBy` takes a known ability [L7] | Unknown subject [A11] |
 | Renaming a relation or action | A rename of stored strings; stranded entries grant nothing | Backfill tuples before removing [S6] | Copy tuples to the new name [O9] | Manual backfill, staged rollout [P1] | Re-validate policies by hand [C6] | Bridge rules, fact rewrite [X10] | Stateless; policy files only [R14] | Load-only models [B9] | Not documented | Schemaless data [A7] |
-| Consistency tokens needed | No (one database) | ZedTokens [S7] | consistency param [O10] | Snap Tokens [P8] | AVP eventually consistent [C14] | Not documented | n/a | n/a | n/a | Eventually consistent data [A3] |
+| Consistency tokens needed | No protocol token. App supplies fresh data | ZedTokens [S7] | consistency param [O10] | Snap Tokens [P8] | AVP eventually consistent [C14] | Not documented | n/a | n/a | n/a | Eventually consistent data [A3] |
 | Decision or audit log built in | No | Managed product only [S8] | Not documented [O12] | Not documented | AVP CloudTrail data events, off by default [C12] | Logs and Explain [X11] | Yes [R11] | Logger, off by default | No [L1] | Yes [A8] |
 | Languages | TypeScript | Go, Node, Python, Java SDKs [S1] | JS, Go, .NET, Python, Java [O12] | Go, Node, Java, Python, PHP, Ruby, .NET [P9] | Rust, Go, Wasm (JS) [C8] | Node, Python, Go, Java, Ruby, .NET [X11] | 8 SDKs [R11] | Many ports [B12] | JS only [L7] | Go, Wasm [A2] |
 | Playground, policy tests, analysis | No playground; tests are bun tests in your repo | Playground; no analyzer documented | Playground | Playground | Validator with proved soundness; SymCC verification [C8] | Polar tests [X13] | `cerbos compile` tests; play.cerbos.dev [R12] | Online editor [B11] | None [L8] | `opa test`, Rego Playground [A10] |
@@ -38,14 +46,14 @@ Columns: this library, SpiceDB, OpenFGA, Permify, Cedar and AWS Verified Permiss
 
 ## Where others are ahead
 
-- **Per-row rules in reverse lookup.** `makeRebacAdmittedRecords` reflects schema rules, grants, entitlements, lists, and declarative `additionalRules` into a Prisma `where` or SQL predicate, failing closed (`ReflectionRefusal`) on resources with per-row `permissionRules`, recursive cycles, or cross-source bridges.
-- **Languages.** This is TypeScript. The others ship SDKs for several languages or a wire protocol.
-- **Tooling.** Cerbos, OPA and Oso Cloud log decisions and explain them; Cedar ships a verifier; most have a playground. Here a check returns a boolean, and tests are your own.
-- **Scale proof.** SpiceDB and OpenFGA publish benchmarks at very large tuple counts. Here the published benchmark is in-process on one machine (README, Performance); a check costs what loading its record costs.
+- **Returning actors directly.** OpenFGA, SpiceDB and Permify provide both lookups [O7][S5][P7][P10]. In Python, [Django Guardian](https://django-guardian.readthedocs.io/en/stable/api/shortcuts/) provides ORM helpers for both directions. Here the app translates grant requirements into its own actor queries and confirms delegated access.
+- **General policy queries.** OPA can also leave actions or context unknown [A11]. Cedar’s Rust library returns residual policies with its `partial-eval` feature [C16].
+- **Tooling.** Cerbos, OPA and Oso Cloud offer decision logs or explanations [R11][A8][X11]. Here `makeRebacPaths` shows which entitlement chains admitted a check. The app owns the audit log.
+- **Scale evidence.** Our [benchmarks](./README.md#performance) measure checks in memory. Database work and the number of candidate holders affect end-to-end lookup time. SpiceDB publishes [guidance](https://authzed.com/docs/spicedb/concepts/querying-data) on when to switch from resource lookup to bulk checks.
 
 ## Sources
 
-Checked 2026-10-31. Official docs unless marked.
+Originally checked 2026-10-31. Updated 2026-12-18 for reflection, delegation, storage and policy formats.
 
 SpiceDB
 - [S1] https://authzed.com/docs/spicedb/getting-started/discovering-spicedb
@@ -82,6 +90,7 @@ Permify (docs now at fusionauth.io after the FusionAuth acquisition)
 - [P7] https://fusionauth.io/permify-docs/api-reference/permission/lookup-entity
 - [P8] https://fusionauth.io/permify-docs/operations/snap-tokens
 - [P9] https://raw.githubusercontent.com/Permify/permify/master/README.md and https://raw.githubusercontent.com/Permify/permify/master/LICENSE (GitHub)
+- [P10] https://fusionauth.io/permify-docs/api-reference/permission/lookup-subject
 
 Cedar and AWS Verified Permissions
 - [C1] https://docs.cedarpolicy.com/
@@ -99,6 +108,7 @@ Cedar and AWS Verified Permissions
 - [C13] https://docs.aws.amazon.com/verifiedpermissions/latest/userguide/quotas.html
 - [C14] https://docs.aws.amazon.com/verifiedpermissions/latest/userguide/identity-sources.html
 - [C15] https://docs.cedarpolicy.com/policies/level-validation.html
+- [C16] https://docs.rs/cedar-policy/latest/cedar_policy/struct.RequestBuilder.html and https://docs.rs/cedar-policy/latest/cedar_policy/struct.PartialResponse.html
 
 Oso
 - [X1] https://www.osohq.com/docs/deploy/deployment-models
@@ -116,6 +126,8 @@ Oso
 - [X13] https://www.osohq.com/docs/reference/polar/tests
 - [X14] https://github.com/osohq/oso (GitHub; archived 2026-10-22)
 - [X15] https://www.osohq.com/docs/reference/polar/resource-blocks
+- [X16] https://www.osohq.com/post/announcing-our-new-go-client
+- [X17] https://www.osohq.com/post/local-authorization-enhancements-whats-new-and-why-it-matters
 
 Cerbos
 - [R1] https://docs.cerbos.dev/cerbos/latest/deployment/
@@ -132,6 +144,7 @@ Cerbos
 - [R12] https://docs.cerbos.dev/cerbos/latest/policies/compile
 - [R13] https://github.com/cerbos/cerbos (GitHub)
 - [R14] https://docs.cerbos.dev/cerbos/latest/policies/schemas
+- [R15] https://docs.cerbos.dev/cerbos/latest/policies/authoring_tips.html
 
 Casbin (docs moved to casbin.apache.org)
 - [B1] https://casbin.apache.org/docs/service/
@@ -146,6 +159,7 @@ Casbin (docs moved to casbin.apache.org)
 - [B10] https://casbin.apache.org/docs/benchmark/
 - [B11] https://casbin.apache.org/docs/online-editor/
 - [B12] https://casbin.apache.org/docs/supported-models/
+- [B13] https://github.com/apache/casbin/blob/master/rbac_api.go
 
 CASL (quotes taken from the markdown that builds casl.js.org; the site is client-rendered)
 - [L1] https://casl.js.org/v7/en/guide/intro/
@@ -156,6 +170,7 @@ CASL (quotes taken from the markdown that builds casl.js.org; the site is client
 - [L6] https://casl.js.org/v7/en/advanced/ability-to-database-query/
 - [L7] https://casl.js.org/v7/en/package/casl-prisma/
 - [L8] https://casl.js.org/v7/en/advanced/debugging-testing/
+- [L9] https://github.com/stalniy/casl/blob/master/packages/casl-prisma/README.md
 
 OPA
 - [A1] https://www.openpolicyagent.org/docs/integration
@@ -168,3 +183,4 @@ OPA
 - [A8] https://www.openpolicyagent.org/docs/management-decision-logs
 - [A9] https://www.openpolicyagent.org/docs/policy-performance
 - [A10] https://www.openpolicyagent.org/docs/policy-testing
+- [A11] https://www.openpolicyagent.org/docs/filtering and https://www.openpolicyagent.org/docs/filtering/fragment
