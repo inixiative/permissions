@@ -2,26 +2,55 @@
 
 > One of the [inixiative](https://www.inixiative.com) building blocks. Stop rediscovering what you need to build. See [all the projects](https://github.com/inixiative).
 
-One check, over your own data, that covers:
+**Check access, query it in both directions, and trace the grants behind it.**
+One TypeScript library answers four questions using the same rules over your own records.
 
-- **RBAC:** roles as table grants. Tokens and integrations act for their owner, capped at a role or, with `full`, holding the owner's permissions whole.
-- **ReBAC:** relationship walks (`{ rel, action }`) over your schema's relations, polymorphic owners included.
-- **ABAC:** conditions on the record and on the rows the call supplies, such as who is acting (`{ rule }`, `actor:<Model>`).
-- **RuBAC:** rules as data: every condition is a serializable [`@inixiative/json-rules`](https://github.com/inixiative/json-rules) rule, positive by design (`validateActionRule` refuses the rest), the same AST everywhere it appears.
-- **Delegation (entitlements):** attenuated grants a holder passes on (copied, narrowed, lowered, never widened), each re-checked live at every link of its chain and at every tenant boundary it crosses.
+| Question | Function | Result |
+| --- | --- | --- |
+| Can Alice read this document? | [`makeRebacCheck`](#the-check-engine) | A yes or no on the document. |
+| Which documents can Alice read? | [`makeRebacAdmittedRecords`](#querying-what-can-i-read-makerebacadmittedrecords) | A condition you can compile into a Prisma or SQL filter for supported rules. |
+| Who can read this document? | [`makeRebacAdmittedActors`](#querying-who-can-read-this-record-makerebacadmittedactors) | An `ActorRequirement` and candidate entitlements for your app to look up. |
+| Which entitlements let Alice read it? | [`makeRebacPaths`](#every-path-makerebacpaths) | The chains of entitlement references behind each successful path. |
 
-## Why this one
+**Reflection works in both directions.** Start with Alice to filter a document list.
+Start with the document to build its access list. For that second query, your app finds
+actors who meet the requirement, then batch-loads distinct candidate holders. Check each
+remaining holder on the original document with their own actor data before including them.
+Include superadmins separately.
 
-**A tenant can change a rule on one record without a deploy.** You can store schema rules,
-role grants, entitlements and row rules as JSON. Use `makeRebacCheck` to authorize
+## One document, two ways in
+
+Suppose you want to share the documents you can read in organization `o1` with Alice.
+In this [entitlement](#entitlements), the **anchor** sets the scope and the action applies to the document.
+
+```json
+{
+  "resource": "db:Document",
+  "actions": { "read": true },
+  "anchor": { "resource": "db:Organization", "id": "o1", "path": "space.organization" },
+  "ref": "org-share"
+}
+```
+
+This grant alone gives Alice no right to read the space or organization. To share one space's
+documents, anchor at the space with `path: "space"`. To share just one document, anchor at
+the document itself and omit `path`.
+
+Now another person shares `d1` with Alice using a second entitlement anchored at the document
+itself. Move it to a space in another organization and the `org-share` path disappears.
+Alice can still read `d1` through the individual share **if its grantor can still read it**.
+The engine checks each grantor's current authority at every link in a delegation chain.
+
+## Rules as data
+
+Combine role grants (RBAC), relationships (ReBAC), and conditions on records and actors
+(ABAC) in one schema. For rule-based access control (RuBAC), write conditions as positive
+[`@inixiative/json-rules`](https://github.com/inixiative/json-rules) expressions. You can store
+schema rules, role grants, entitlements and row rules as JSON.
+
+**A tenant can change a rule on one record without a deploy.** Use `makeRebacCheck` to authorize
 the edit on the record, then validate the proposed rule with `validateActionRule` before saving it.
 A row rule adds a way to get access. It cannot override an existing grant with a deny.
-
-**The same rules answer three questions.**
-
-- **Can Alice read this document?** The check built by `makeRebacCheck` evaluates the record, including each grantor’s current authority along a delegated path.
-- **Which documents can Alice read?** The [record reflector](#querying-what-can-i-read-makerebacadmittedrecords) produces a condition you can compile into a database filter for supported rules. A superadmin gets `true`.
-- **Who can read this document?** The [actor reflector](#querying-who-can-read-this-record-makerebacadmittedactors) gives an `ActorRequirement` plus entitlement candidates. Your app finds the actors, confirms delegated access on the original document and includes superadmins separately.
 
 Checks run in your process over your own records. The optional hydrator batches related rows
 through your `loadMany`. There is no second authorization store to keep in sync.
