@@ -1414,4 +1414,195 @@ describe('makeRebacAdmittedRecords', () => {
       checkRule(condition, { id: 'c2', name: 'A', permissionRules: poisonedNegated }),
     ).not.toBe(true);
   });
+
+  test('groups entitlements sharing (anchor.resource, anchor.path, owner, where) into one `in` leaf without colliding distinct RegExp wheres', async () => {
+    const owner = createPermissions();
+    await owner.setup({ resource: 'db:Space', actions: { own: true } });
+
+    const holder = createPermissions();
+    await holder.setup(
+      [
+        {
+          resource: 'db:Document',
+          anchor: { resource: 'db:Space', id: 'space-1', path: 'space' },
+          actions: { read: true },
+        },
+        {
+          resource: 'db:Document',
+          anchor: { resource: 'db:Space', id: 'space-2', path: 'space' },
+          actions: { read: true },
+        },
+        {
+          resource: 'db:Document',
+          anchor: { resource: 'db:Space', id: 'space-3', path: 'space' },
+          actions: { read: true },
+        },
+      ],
+      { owner },
+    );
+
+    const grouped = admitted(holder, { resource: 'db:Document' }, 'read');
+    expect(JSON.stringify(grouped)).toContain(
+      '"operator":"in","value":["space-1","space-2","space-3"]',
+    );
+
+    // Distinct RegExp wheres must NOT collide into one group.
+    const regexHolder = createPermissions();
+    await regexHolder.setup(
+      [
+        {
+          resource: 'db:Document',
+          anchor: { resource: 'db:Space', id: 'space-1', path: 'space' },
+          where: { field: 'title', operator: Operator.matches, value: /^alpha/ },
+          actions: { read: true },
+        },
+        {
+          resource: 'db:Document',
+          anchor: { resource: 'db:Space', id: 'space-2', path: 'space' },
+          where: { field: 'title', operator: Operator.matches, value: /^beta/ },
+          actions: { read: true },
+        },
+      ],
+      { owner },
+    );
+    const regexCondition = admitted(regexHolder, { resource: 'db:Document' }, 'read');
+    const docSpace1Beta = {
+      id: 'd1',
+      title: 'beta-doc',
+      ownerKind: 'SPACE',
+      space: { id: 'space-1' },
+    };
+    const docSpace2Beta = {
+      id: 'd2',
+      title: 'beta-doc',
+      ownerKind: 'SPACE',
+      space: { id: 'space-2' },
+    };
+    expect(checkRule(regexCondition, docSpace1Beta)).not.toBe(true);
+    expect(checkRule(regexCondition, docSpace2Beta)).toBe(true);
+  });
+
+  test('does not let poisoned entitlement wheres bypass assertPlainData via grouping', async () => {
+    const owner = createPermissions();
+    await owner.setup({ resource: 'db:Space', actions: { own: true } });
+
+    const poisonedRegex = /^alpha/;
+    Object.defineProperty(poisonedRegex, 'extra', { value: 1, enumerable: true });
+
+    const getterWhere: Record<string, unknown> = { field: 'title', operator: Operator.equals };
+    Object.defineProperty(getterWhere, 'value', {
+      get: () => 'hello',
+      enumerable: true,
+    });
+
+    const annotatedArray = ['a', 'b'];
+    Object.defineProperty(annotatedArray, 'extra', { value: 1, enumerable: false });
+
+    const poisonedCases: Condition[] = [
+      { field: 'title', operator: Operator.matches, value: poisonedRegex },
+      getterWhere as unknown as Condition,
+      { field: 'title', operator: Operator.in, value: annotatedArray },
+    ];
+    const cleanCases: Condition[] = [
+      { field: 'title', operator: Operator.matches, value: /^alpha/ },
+      { field: 'title', operator: Operator.equals, value: 'hello' },
+      { field: 'title', operator: Operator.in, value: ['a', 'b'] },
+    ];
+
+    for (let i = 0; i < poisonedCases.length; i++) {
+      const holder = createPermissions();
+      await holder.setup(
+        [
+          {
+            resource: 'db:Document',
+            anchor: { resource: 'db:Space', id: 'space-1', path: 'space' },
+            where: cleanCases[i],
+            actions: { read: true },
+          },
+          {
+            resource: 'db:Document',
+            anchor: { resource: 'db:Space', id: 'space-2', path: 'space' },
+            where: poisonedCases[i],
+            actions: { read: true },
+          },
+        ],
+        { owner },
+      );
+
+      let caught: unknown;
+      try {
+        admitted(holder, { resource: 'db:Document' }, 'read');
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(ReflectionRefusal);
+      expect((caught as ReflectionRefusal).code).toBe('unsupported_condition');
+    }
+  });
+
+  test('list-item lens depth truncation never caches away a cycle refusal in another branch', () => {
+    const cyclicMap: SchemaMap<'db:Root' | 'db:Item'> = {
+      fieldMaps: {
+        db: {
+          models: {
+            Root: {
+              fields: {
+                id: strCol,
+                items: relToMany('Item', ['parent.parent']),
+              },
+            },
+            Item: {
+              fields: {
+                id: strCol,
+                rootId: strCol,
+                root: relToOne('Root', 'rootId'),
+                parentId: optStr,
+                parent: relToOne('Item', 'parentId'),
+              },
+            },
+          },
+        },
+      },
+      permissions: {
+        'db:Root': {
+          actions: {
+            read: {
+              rel: 'items',
+              arrayOperator: 'any',
+              condition: {
+                any: [{ rel: 'parent', action: 'cycleB' }, 'cycleA'],
+              },
+            },
+          },
+        },
+        'db:Item': {
+          actions: {
+            cycleA: false,
+            cycleB: false,
+          },
+        },
+      },
+    };
+    const cyclicAdmitted = makeRebacAdmittedRecords(cyclicMap);
+    let caught: unknown;
+    try {
+      cyclicAdmitted(
+        createPermissions(),
+        {
+          resource: 'db:Root',
+          additionalRules: {
+            'db:Item': {
+              cycleA: { rel: 'parent', action: 'cycleB' },
+              cycleB: { rel: 'parent', action: 'cycleA' },
+            },
+          },
+        },
+        'read',
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ReflectionRefusal);
+    expect((caught as ReflectionRefusal).code).toBe('cycle');
+  });
 });

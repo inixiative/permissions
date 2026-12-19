@@ -122,11 +122,11 @@ export const reflectCondition = (
   condition: Condition,
   { schemaMap, isKnownPath, knownRow, path, resource, itemLenses }: ReflectConditionOptions,
 ): Condition => {
+  if (typeof condition === 'boolean') return condition;
   assertPlainData(condition, path);
 
   const known = isKnownPath ?? ((ref: string) => isSuppliedPath(schemaMap, ref));
-  const isKnownRef = (ref: string): boolean => known(stripCurrentScope(ref));
-  const readKnownRef = (ref: string): unknown => readOwnPath(knownRow(), stripCurrentScope(ref));
+  const readKnown = (stripped: string): unknown => readOwnPath(knownRow(), stripped);
 
   const substituteSources = (
     leaf: ConditionNode,
@@ -145,13 +145,13 @@ export const reflectCondition = (
         );
       }
       if ('path' in source && typeof source.path === 'string') {
-        if (isKnownRef(source.path)) {
-          const value = readKnownRef(source.path) ?? null;
+        const stripped = stripCurrentScope(source.path);
+        if (known(stripped)) {
+          const value = readKnown(stripped) ?? null;
           if (value === null && role !== 'value') missingShift = true;
           return { ...omit(source, 'path'), value };
         }
-        const ref = stripCurrentScope(source.path);
-        return ref === source.path ? source : { ...source, path: ref };
+        return stripped === source.path ? source : { ...source, path: stripped };
       }
       return source;
     });
@@ -162,19 +162,20 @@ export const reflectCondition = (
     node: ConditionNode,
     shape: 'field' | 'date',
     rawField: string,
+    strippedField: string,
   ): Condition => {
-    const [requiredBind] = listBindings(node as Condition, { required: true });
-    if (requiredBind !== undefined)
+    const requiredBindings = listBindings(node as Condition, { required: true });
+    if (requiredBindings.length > 0)
       throw new ReflectionRefusal(
         'unsupported_condition',
         path,
-        `bound value \`${requiredBind}\` cannot be reflected statically`,
+        `bound value \`${requiredBindings[0]}\` cannot be reflected statically`,
       );
-
     const symbolicPaths: string[] = [];
     mapLeafSources(node, (source) => {
-      if ('path' in source && typeof source.path === 'string' && !isKnownRef(source.path)) {
-        symbolicPaths.push(stripCurrentScope(source.path));
+      if ('path' in source && typeof source.path === 'string') {
+        const stripped = stripCurrentScope(source.path);
+        if (!known(stripped)) symbolicPaths.push(stripped);
       }
       return source;
     });
@@ -196,7 +197,7 @@ export const reflectCondition = (
         `field \`${rawField}\` compared against \`${symbolicField ?? ''}\` cannot be reflected statically`,
       );
 
-    const knownValue = readKnownRef(rawField) ?? null;
+    const knownValue = readKnown(strippedField) ?? null;
 
     let coerceType = node.coerceType;
     if (coerceType === undefined && resource !== undefined) {
@@ -259,12 +260,15 @@ export const reflectCondition = (
         )
           return false;
 
-        if (typeof node.field === 'string' && isKnownRef(node.field))
-          return foldOrFlipKnownLeaf(node, shape, node.field);
+        const strippedField =
+          typeof node.field === 'string' ? stripCurrentScope(node.field) : undefined;
+        if (strippedField !== undefined && known(strippedField))
+          return foldOrFlipKnownLeaf(node, shape, node.field as string, strippedField);
 
-        const field = typeof node.field === 'string' ? stripCurrentScope(node.field) : undefined;
         const normalized: ConditionNode =
-          field !== undefined && field !== node.field ? { ...node, field } : node;
+          strippedField !== undefined && strippedField !== node.field
+            ? { ...node, field: strippedField }
+            : node;
         const { node: substituted, missingShift } = substituteSources(normalized);
         if (missingShift) return false;
 

@@ -1,6 +1,7 @@
 import { separatedKey } from '@inixiative/field-map';
 import { andCondition, type Condition, orCondition } from '@inixiative/json-rules';
 import { type Algebra, booleanAlgebra } from '../algebra';
+import { canonicalKey } from '../canonicalKey';
 
 /**
  * One direct grant tested on an actor's `permix`:
@@ -31,36 +32,103 @@ export type ActorRequirement<R extends string = string> =
 const grantKey = <R extends string>({ resource, action, id }: ActorGrant<R>): string =>
   separatedKey(resource, action, id === null ? 'N' : `I:${id}`);
 
+type KeyCaches = {
+  requirements: WeakMap<object, string | null>;
+  conditions: WeakMap<object, string | null>;
+};
+
+const groupChildrenOf = <R extends string>(
+  item: ActorRequirement<R>,
+  kind: 'any' | 'all',
+): readonly ActorRequirement<R>[] | null =>
+  typeof item === 'object' && kind in item
+    ? (item as Record<'any' | 'all', ActorRequirement<R>[]>)[kind]
+    : null;
+
+const requirementKey = <R extends string>(
+  item: ActorRequirement<R>,
+  caches: KeyCaches,
+): string | null => {
+  if (typeof item === 'boolean') return item ? 'B:1' : 'B:0';
+  const cached = caches.requirements.get(item);
+  if (cached !== undefined) return cached;
+
+  caches.requirements.set(item, null);
+  let result: string | null = null;
+  if ('grant' in item) {
+    result = `G:${grantKey(item.grant)}`;
+  } else if ('rule' in item) {
+    const ruleKey = canonicalKey(item.rule, caches.conditions);
+    result = ruleKey === null ? null : `R:${ruleKey}`;
+  } else if ('any' in item || 'all' in item) {
+    const kind = 'any' in item ? 'any' : 'all';
+    const children = 'any' in item ? item.any : item.all;
+    const parts: string[] = [];
+    for (const child of children) {
+      const childKey = requirementKey(child, caches);
+      if (childKey === null) {
+        caches.requirements.set(item, null);
+        return null;
+      }
+      parts.push(childKey);
+    }
+    parts.sort();
+    result = JSON.stringify([kind, ...parts]);
+  } else {
+    caches.requirements.set(item, null);
+    return null;
+  }
+  caches.requirements.set(item, result);
+  return result;
+};
+
+/** Drop `{ all: [A, B] }` when `A` is already in `any` (and dual for `all`). */
+const dropAbsorbed = <R extends string>(
+  items: ActorRequirement<R>[],
+  opposite: 'any' | 'all',
+  seenKeys: ReadonlySet<string>,
+  caches: KeyCaches,
+): ActorRequirement<R>[] => {
+  if (items.length <= 1 || seenKeys.size === 0) return items;
+  return items.filter((item) => {
+    const children = groupChildrenOf(item, opposite);
+    if (!children) return true;
+    return !children.some((child) => {
+      const key = requirementKey(child, caches);
+      return key !== null && seenKeys.has(key);
+    });
+  });
+};
+
 const foldRequirement = <R extends string>(
-  key: 'any' | 'all',
+  kind: 'any' | 'all',
   branches: Iterable<() => ActorRequirement<R>>,
 ): ActorRequirement<R> => {
-  const absorber = key === 'any';
+  const absorber = kind === 'any';
   const identity = !absorber;
-  const combineRules = key === 'any' ? orCondition : andCondition;
+  const opposite = kind === 'any' ? 'all' : 'any';
+  const combineRules = kind === 'any' ? orCondition : andCondition;
   const items: ActorRequirement<R>[] = [];
-  const seenGrants = new Set<string>();
+  const seenKeys = new Set<string>();
+  const caches: KeyCaches = { requirements: new WeakMap(), conditions: new WeakMap() };
   const rules: Condition[] = [];
 
   const push = (item: ActorRequirement<R>): boolean => {
     if (item === absorber) return true;
     if (item === identity) return false;
-    if (typeof item === 'object' && key in item) {
-      for (const child of (item as Record<'any' | 'all', ActorRequirement<R>[]>)[key])
-        if (push(child)) return true;
-      return false;
-    }
-    if (typeof item === 'object' && 'grant' in item) {
-      const id = grantKey(item.grant);
-      if (!seenGrants.has(id)) {
-        seenGrants.add(id);
-        items.push(item);
-      }
+    const sameKindChildren = groupChildrenOf(item, kind);
+    if (sameKindChildren) {
+      for (const child of sameKindChildren) if (push(child)) return true;
       return false;
     }
     if (typeof item === 'object' && 'rule' in item) {
       rules.push(item.rule);
       return false;
+    }
+    const key = requirementKey(item, caches);
+    if (key !== null) {
+      if (seenKeys.has(key)) return false;
+      seenKeys.add(key);
     }
     items.push(item);
     return false;
@@ -70,11 +138,17 @@ const foldRequirement = <R extends string>(
   if (rules.length) {
     const combined = combineRules(rules);
     if (combined === absorber) return absorber;
-    if (combined !== identity) items.push({ rule: combined });
+    if (combined !== identity) {
+      const ruleItem: ActorRequirement<R> = { rule: combined };
+      const key = requirementKey(ruleItem, caches);
+      if (key !== null) seenKeys.add(key);
+      items.push(ruleItem);
+    }
   }
-  if (items.length === 0) return identity;
-  if (items.length === 1) return items[0] as ActorRequirement<R>;
-  return (key === 'any' ? { any: items } : { all: items }) as ActorRequirement<R>;
+  const kept = dropAbsorbed(items, opposite, seenKeys, caches);
+  if (kept.length === 0) return identity;
+  if (kept.length === 1) return kept[0] as ActorRequirement<R>;
+  return (kind === 'any' ? { any: kept } : { all: kept }) as ActorRequirement<R>;
 };
 
 export const requirementAlgebra = <R extends string>(): Algebra<ActorRequirement<R>> => ({
