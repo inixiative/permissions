@@ -38,7 +38,7 @@ const matchingEntitlementsForRecord = <R extends string, T>(
   const itemLenses = walk.under ? lensesAtRow(walk.schemaMap, resource, walk.under) : undefined;
   let reachedAnchors: Map<string | undefined, ReachedAnchor | null> | undefined;
 
-  const reachedAt = (path: string | undefined): ReachedAnchor | null => {
+  const anchorReachedAt = (path: string | undefined): ReachedAnchor | null => {
     reachedAnchors ??= new Map();
     const cached = reachedAnchors.get(path);
     if (cached !== undefined) return cached;
@@ -57,7 +57,7 @@ const matchingEntitlementsForRecord = <R extends string, T>(
     if (index === null) continue;
     if (!index) {
       for (const entry of permix.entitlements?.(resource, delegationAction) ?? []) {
-        const reached = reachedAt(entry.anchor.path);
+        const reached = anchorReachedAt(entry.anchor.path);
         if (reached?.resource === entry.anchor.resource && reached.id === entry.anchor.id)
           matched.push(entry);
       }
@@ -66,13 +66,13 @@ const matchingEntitlementsForRecord = <R extends string, T>(
     let indices: number[] | undefined;
     let pathsMatched = 0;
     for (const [path, byResource] of index.byPath) {
-      const reached = reachedAt(path);
-      const hit = reached ? byResource.get(reached.resource)?.get(reached.id) : undefined;
-      if (hit === undefined) continue;
+      const reached = anchorReachedAt(path);
+      const entryIndices = reached ? byResource.get(reached.resource)?.get(reached.id) : undefined;
+      if (entryIndices === undefined) continue;
       pathsMatched++;
       indices ??= [];
-      if (typeof hit === 'number') indices.push(hit);
-      else for (const entryIndex of hit) indices.push(entryIndex);
+      if (typeof entryIndices === 'number') indices.push(entryIndices);
+      else for (const entryIndex of entryIndices) indices.push(entryIndex);
     }
     if (!indices) continue;
     if (pathsMatched > 1) indices.sort((a, b) => a - b);

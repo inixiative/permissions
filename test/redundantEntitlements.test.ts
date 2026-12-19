@@ -64,24 +64,32 @@ describe('an entitlement is redundant when another is identical aside from holdi
   });
 
   test('withoutRedundantEntitlements keeps distinct anchors (including NUL/quote/surrogate ids) and grantsBelow separate', () => {
-    const withMark = entry(['read', 'order'], { grantsBelow: true });
-    const withoutMark = entry(['read']);
+    const withGrantsBelow = entry(['read', 'order'], { grantsBelow: true });
+    const withoutGrantsBelow = entry(['read']);
     const nulId = entry(['read'], { anchor: { resource: 'db:distributor', id: 'a\0b' } });
     const quoteId = entry(['read'], { anchor: { resource: 'db:distributor', id: 'a"b' } });
     const surrogateA = entry(['read'], { anchor: { resource: 'db:distributor', id: '\ud800' } });
     const surrogateB = entry(['read'], { anchor: { resource: 'db:distributor', id: '\ud801' } });
-    const selfAnchor = entry(['read'], { anchor: { resource: 'db:distributor', id: 'd' } });
+    const pathlessAnchor = entry(['read'], { anchor: { resource: 'db:distributor', id: 'd' } });
     expect(
       withoutRedundantEntitlements([
-        withMark,
-        withoutMark,
+        withGrantsBelow,
+        withoutGrantsBelow,
         nulId,
         quoteId,
         surrogateA,
         surrogateB,
-        selfAnchor,
+        pathlessAnchor,
       ]),
-    ).toEqual([withMark, withoutMark, nulId, quoteId, surrogateA, surrogateB, selfAnchor]);
+    ).toEqual([
+      withGrantsBelow,
+      withoutGrantsBelow,
+      nulId,
+      quoteId,
+      surrogateA,
+      surrogateB,
+      pathlessAnchor,
+    ]);
   });
 });
 

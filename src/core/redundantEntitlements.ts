@@ -1,18 +1,15 @@
+import { own } from '@inixiative/field-map';
 import { isEqual } from 'lodash-es';
 import { actionsEntryHolds } from './actionsEntryHolds';
 import type { EntitlementEntry } from './permix';
 
 /** True when `held` grants everything `entry` grants — same resource, anchor, `where` and `grantsBelow`, and every action `entry` holds. */
-export const coversEntitlement = (held: EntitlementEntry, entry: EntitlementEntry): boolean => {
-  if (held.resource !== entry.resource) return false;
-  if ((held.grantsBelow === true) !== (entry.grantsBelow === true)) return false;
-  if (held.anchor.id !== entry.anchor.id || held.anchor.resource !== entry.anchor.resource)
-    return false;
-  if (held.anchor.path !== entry.anchor.path) return false;
-  if (!isEqual(held.anchor, entry.anchor) || !isEqual(held.where, entry.where)) return false;
-  const heldActions = actionsEntryHolds(held);
-  return actionsEntryHolds(entry).every((action) => heldActions.includes(action));
-};
+export const coversEntitlement = (held: EntitlementEntry, entry: EntitlementEntry): boolean =>
+  held.resource === entry.resource &&
+  (held.grantsBelow === true) === (entry.grantsBelow === true) &&
+  isEqual(held.anchor, entry.anchor) &&
+  isEqual(held.where, entry.where) &&
+  actionsEntryHolds(entry).every((action) => own(held.actions, action) === true);
 
 /** Drop any entry another covers; of identical ones keep the first. Order is preserved. */
 export const withoutRedundantEntitlements = <E extends EntitlementEntry>(entries: E[]): E[] => {

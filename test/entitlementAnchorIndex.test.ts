@@ -75,7 +75,7 @@ const schemaMap: SchemaMap = {
 const check = makeRebacCheck(schemaMap);
 const paths = makeRebacPaths(schemaMap);
 
-const docEntry = (
+const documentEntry = (
   anchor: EntitlementEntry['anchor'],
   actions: EntitlementEntry['actions'] = { read: true },
   extra: Partial<EntitlementEntry> = {},
@@ -87,7 +87,7 @@ const asGenericPermix = (permix: PermixLike): PermixLike => ({
   isSuperadmin: () => permix.isSuperadmin?.() ?? false,
 });
 
-const baseDoc: Row = {
+const baseDocument: Row = {
   id: 'd1',
   ownerModel: 'Space',
   kind: 'spec',
@@ -106,18 +106,18 @@ describe('entitlement anchor index', () => {
     const holder = createPermissions();
     await holder.setup(
       [
-        docEntry(
+        documentEntry(
           { resource: 'db:Organization', id: 'o1', path: 'space.organization' },
           { read: true },
           { ref: 'ref-org-chain' },
         ),
-        docEntry({ resource: 'db:Document', id: 'd1' }, { read: true }, { ref: 'ref-self' }),
-        docEntry(
+        documentEntry({ resource: 'db:Document', id: 'd1' }, { read: true }, { ref: 'ref-self' }),
+        documentEntry(
           { resource: 'db:Space', id: 's1', path: 'space' },
           { read: true },
           { ref: 'ref-space' },
         ),
-        docEntry(
+        documentEntry(
           { resource: 'db:Document', id: 'd1' },
           { manage: true },
           { ref: 'ref-manage-self' },
@@ -126,7 +126,7 @@ describe('entitlement anchor index', () => {
       { owner },
     );
 
-    const subject = { resource: 'db:Document', record: baseDoc };
+    const subject = { resource: 'db:Document', record: baseDocument };
     const indexedPaths = paths(holder, subject, 'read');
     const genericPaths = paths(asGenericPermix(holder), subject, 'read');
     expect(indexedPaths).toEqual(genericPaths);
@@ -147,17 +147,20 @@ describe('entitlement anchor index', () => {
     await owner.setup({ resource: 'db:Organization', id: 'o1', actions: { own: true } });
 
     const holder = createPermissions();
-    await holder.setup(docEntry({ resource: 'db:Document', id: 'd1' }), { owner });
-    const d1 = { resource: 'db:Document', record: baseDoc };
-    const d2 = { resource: 'db:Document', record: { ...baseDoc, id: 'd2' } };
+    await holder.setup(documentEntry({ resource: 'db:Document', id: 'd1' }), { owner });
+    const d1 = { resource: 'db:Document', record: baseDocument };
+    const d2 = { resource: 'db:Document', record: { ...baseDocument, id: 'd2' } };
 
     expect(check(holder, d1, 'read')).toBe(true);
     expect(check(holder, d2, 'read')).toBe(false);
 
-    await holder.setup(docEntry({ resource: 'db:Document', id: 'd2' }), { owner });
+    await holder.setup(documentEntry({ resource: 'db:Document', id: 'd2' }), { owner });
     expect(check(holder, d2, 'read')).toBe(true);
 
-    await holder.setup(docEntry({ resource: 'db:Document', id: 'd2' }), { owner, replace: true });
+    await holder.setup(documentEntry({ resource: 'db:Document', id: 'd2' }), {
+      owner,
+      replace: true,
+    });
     expect(check(holder, d1, 'read')).toBe(false);
     expect(check(holder, d2, 'read')).toBe(true);
   });
@@ -169,7 +172,7 @@ describe('entitlement anchor index', () => {
     const holder = createPermissions();
     await holder.setup(
       [
-        docEntry({ resource: 'db:Space', id: 's1', path: 'space' }),
+        documentEntry({ resource: 'db:Space', id: 's1', path: 'space' }),
         {
           resource: 'db:Placement',
           anchor: { resource: 'db:Organization', id: 'o1', path: 'space.organization' },
@@ -188,7 +191,7 @@ describe('entitlement anchor index', () => {
     expect(
       check(
         holder,
-        { resource: 'db:Document', record: { ...baseDoc, ownerModel: 'User' } },
+        { resource: 'db:Document', record: { ...baseDocument, ownerModel: 'User' } },
         'read',
       ),
     ).toBe(false);
@@ -203,10 +206,10 @@ describe('entitlement anchor index', () => {
       { owner },
     );
     const withPlacement: Row = {
-      ...baseDoc,
+      ...baseDocument,
       id: 'd-other',
       space: { id: 's-other', organizationId: 'o1', organization: { id: 'o1' } },
-      placements: [{ id: 'p1', spaceId: 's1', space: baseDoc.space }],
+      placements: [{ id: 'p1', spaceId: 's1', space: baseDocument.space }],
     };
     expect(
       check(blockedOnlyHolder, { resource: 'db:Document', record: withPlacement }, 'read'),
@@ -218,24 +221,24 @@ describe('entitlement anchor index', () => {
     // Owner cycle terminates cleanly
     const a = createPermissions();
     const b = createPermissions();
-    await a.setup(docEntry({ resource: 'db:Document', id: 'd1' }), { owner: b });
-    await b.setup(docEntry({ resource: 'db:Document', id: 'd1' }), { owner: a });
-    expect(check(a, { resource: 'db:Document', record: baseDoc }, 'read')).toBe(false);
+    await a.setup(documentEntry({ resource: 'db:Document', id: 'd1' }), { owner: b });
+    await b.setup(documentEntry({ resource: 'db:Document', id: 'd1' }), { owner: a });
+    expect(check(a, { resource: 'db:Document', record: baseDocument }, 'read')).toBe(false);
   });
 
   test('evaluates multiple wheres sharing one anchor, custom idField, and multi-hop asOwner chains', async () => {
     const rootOwner = createPermissions();
     await rootOwner.setup({ resource: 'db:Organization', id: 'o1', actions: { own: true } });
 
-    const midOwner = createPermissions();
-    await midOwner.setup(
+    const middleOwner = createPermissions();
+    await middleOwner.setup(
       [
-        docEntry(
+        documentEntry(
           { resource: 'db:Space', id: 's1', path: 'space' },
           { read: true },
           { where: { field: 'kind', operator: Operator.equals, value: 'draft' } },
         ),
-        docEntry(
+        documentEntry(
           { resource: 'db:Space', id: 's1', path: 'space' },
           { read: true },
           { where: { field: 'kind', operator: Operator.equals, value: 'spec' } },
@@ -244,10 +247,10 @@ describe('entitlement anchor index', () => {
       { owner: rootOwner },
     );
     const leaf = createPermissions();
-    await leaf.setup(docEntry({ resource: 'db:Document', id: 'd1' }), { owner: midOwner });
-    expect(check(leaf, { resource: 'db:Document', record: baseDoc }, 'read')).toBe(true);
+    await leaf.setup(documentEntry({ resource: 'db:Document', id: 'd1' }), { owner: middleOwner });
+    expect(check(leaf, { resource: 'db:Document', record: baseDocument }, 'read')).toBe(true);
     expect(
-      check(leaf, { resource: 'db:Document', record: { ...baseDoc, kind: 'other' } }, 'read'),
+      check(leaf, { resource: 'db:Document', record: { ...baseDocument, kind: 'other' } }, 'read'),
     ).toBe(false);
 
     // Custom idField (`uid`)
@@ -285,28 +288,32 @@ describe('entitlement anchor index', () => {
 
     const holder = createPermissions();
     const mutableAnchor = { resource: 'db:Document', id: 'd1' };
-    await holder.setup(docEntry(mutableAnchor), { owner });
+    await holder.setup(documentEntry(mutableAnchor), { owner });
     mutableAnchor.id = 'd2';
-    expect(check(holder, { resource: 'db:Document', record: baseDoc }, 'read')).toBe(true);
+    expect(check(holder, { resource: 'db:Document', record: baseDocument }, 'read')).toBe(true);
     expect(
-      check(holder, { resource: 'db:Document', record: { ...baseDoc, id: 'd2' } }, 'read'),
+      check(holder, { resource: 'db:Document', record: { ...baseDocument, id: 'd2' } }, 'read'),
     ).toBe(false);
 
     // Mutating returned entitlements()[0].anchor must not desync anchorIndex vs generic fallback
     const leaked = holder.entitlements('db:Document', 'read')[0];
     if (leaked) leaked.anchor.id = 'd2';
-    expect(check(holder, { resource: 'db:Document', record: baseDoc }, 'read')).toBe(true);
+    expect(check(holder, { resource: 'db:Document', record: baseDocument }, 'read')).toBe(true);
     expect(
-      check(asGenericPermix(holder), { resource: 'db:Document', record: baseDoc }, 'read'),
+      check(asGenericPermix(holder), { resource: 'db:Document', record: baseDocument }, 'read'),
     ).toBe(true);
 
-    // Prototype-inherited anchor fields remain intact when snapshotted
-    const protoHolder = createPermissions();
-    const protoAnchor = Object.create({
+    // Prototype-inherited anchor fields remain intact when snapshotted and deduplicate cleanly
+    const prototypeHolder = createPermissions();
+    const prototypeAnchor = Object.create({
       resource: 'db:Document',
       id: 'd1',
     }) as EntitlementEntry['anchor'];
-    await protoHolder.setup(docEntry(protoAnchor), { owner });
-    expect(check(protoHolder, { resource: 'db:Document', record: baseDoc }, 'read')).toBe(true);
+    await prototypeHolder.setup(documentEntry(prototypeAnchor), { owner });
+    await prototypeHolder.setup(documentEntry(prototypeAnchor), { owner });
+    expect(prototypeHolder.entitlements('db:Document', 'read')).toHaveLength(1);
+    expect(check(prototypeHolder, { resource: 'db:Document', record: baseDocument }, 'read')).toBe(
+      true,
+    );
   });
 });

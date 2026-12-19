@@ -67,12 +67,12 @@ const validate = (entry: PermissionEntry, owner: PermixLike | undefined): void =
 
 export type InstalledGrants = 'opaque' | 'callback' | 'all' | string[];
 
-type IndexSlot = number | number[];
+type EntryIndices = number | number[];
 
 export type EntitlementAnchorIndex = {
   entries: readonly Entitlement[];
   /** `anchor.path` (`undefined` for self) → `anchor.resource` → `anchor.id` → entry index(es) in `entries`, in setup order. */
-  byPath: ReadonlyMap<string | undefined, ReadonlyMap<string, ReadonlyMap<string, IndexSlot>>>;
+  byPath: ReadonlyMap<string | undefined, ReadonlyMap<string, ReadonlyMap<string, EntryIndices>>>;
 };
 
 type EntitlementBucket = {
@@ -81,7 +81,7 @@ type EntitlementBucket = {
 };
 
 const indexEntitlementsByAnchor = (entries: readonly Entitlement[]): EntitlementAnchorIndex => {
-  const byPath = new Map<string | undefined, Map<string, Map<string, IndexSlot>>>();
+  const byPath = new Map<string | undefined, Map<string, Map<string, EntryIndices>>>();
   for (let i = 0; i < entries.length; i++) {
     const { resource, id, path } = (entries[i] as Entitlement).anchor;
     let byResource = byPath.get(path);
@@ -94,13 +94,13 @@ const indexEntitlementsByAnchor = (entries: readonly Entitlement[]): Entitlement
       byId = new Map();
       byResource.set(resource, byId);
     }
-    const slot = byId.get(id);
-    if (slot === undefined) {
+    const entryIndices = byId.get(id);
+    if (entryIndices === undefined) {
       byId.set(id, i);
-    } else if (typeof slot === 'number') {
-      byId.set(id, [slot, i]);
+    } else if (typeof entryIndices === 'number') {
+      byId.set(id, [entryIndices, i]);
     } else {
-      slot.push(i);
+      entryIndices.push(i);
     }
   }
   return { entries, byPath };
@@ -194,23 +194,24 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
         if (isEntitlement(entry)) {
           const { resource, anchor, where, actions, ref, grantsBelow } = entry;
           const owner = options?.owner as PermixLike;
-          // Two rows alike but for their ref are two rows.
-          const same = separatedKey(
-            String(permixId(owner)),
-            resource,
-            JSON.stringify(anchor),
-            JSON.stringify(where),
-            ref,
-          );
-          const alike = granted.get(same) ?? [];
-          if (alike.some((held) => coversEntitlement(held, entry))) continue;
           const snapshottedAnchor: Anchor = {
             ...anchor,
             resource: anchor.resource,
             id: anchor.id,
             ...(anchor.path === undefined ? {} : { path: anchor.path }),
           };
-          granted.set(same, [...alike, { ...entry, anchor: snapshottedAnchor }]);
+          const snapshottedEntry: EntitlementEntry = { ...entry, anchor: snapshottedAnchor };
+          // Two rows alike but for their ref are two rows.
+          const same = separatedKey(
+            String(permixId(owner)),
+            resource,
+            JSON.stringify(snapshottedAnchor),
+            JSON.stringify(where),
+            ref,
+          );
+          const alike = granted.get(same) ?? [];
+          if (alike.some((held) => coversEntitlement(held, snapshottedEntry))) continue;
+          granted.set(same, [...alike, snapshottedEntry]);
           const held: Entitlement = {
             anchor: snapshottedAnchor,
             where,

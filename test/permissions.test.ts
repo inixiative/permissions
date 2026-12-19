@@ -147,120 +147,78 @@ describe('permissions as data', () => {
     expect(shared.size).toBe(1);
   });
 
-  test('BuiltOwners rolls back cyclic children on throw and never caches truncated cyclic builds', async () => {
-    const badShared: BuiltOwners = new Map();
-    const badA: Permissions = [];
-    const badB: Permissions = [
-      {
-        entries: [
-          {
-            resource: 'db:space',
-            anchor: { resource: 'db:space', id: 's1' },
-            actions: { manage: true },
-          },
-        ],
-        owner: badA,
-      },
-    ];
-    badA.push(
-      {
-        entries: [
-          {
-            resource: 'db:space',
-            anchor: { resource: 'db:space', id: 's1' },
-            actions: { manage: true },
-          },
-        ],
-        owner: badB,
-      },
-      {
-        entries: [
-          {
-            resource: 'db:space',
-            anchor: { resource: 'db:space', id: '' },
-            actions: { manage: true },
-          },
-        ],
-        owner: orgOwner,
-      },
-    );
-    await expect(permixOf([{ entries: [], owner: badA }], badShared)).rejects.toThrow();
-    expect(badShared.size).toBe(0);
+  test('BuiltOwners rolls back cyclic children on throw, matches fresh builds in both cycle orders, and caches acyclic diamonds above a cycle', async () => {
+    const viaSpace = (owner: Permissions) => ({
+      entries: [
+        {
+          resource: 'db:space',
+          anchor: { resource: 'db:space', id: 's1' },
+          actions: { manage: true },
+        },
+      ],
+      owner,
+    });
 
-    // Succeeding cycle: building ownerA sees ownerB -> ownerA (building stub); must NOT cache truncated ownerB!
-    const cycleShared: BuiltOwners = new Map();
-    const ownerA: Permissions = [];
-    const ownerB: Permissions = [
-      {
-        entries: [
-          {
-            resource: 'db:space',
-            anchor: { resource: 'db:space', id: 's1' },
-            actions: { manage: true },
-          },
-        ],
-        owner: ownerA,
-      },
+    const throwingShared: BuiltOwners = new Map();
+    const throwingOwnerA: Permissions = [];
+    const throwingOwnerB: Permissions = [viaSpace(throwingOwnerA)];
+    throwingOwnerA.push(viaSpace(throwingOwnerB), {
+      entries: [
+        {
+          resource: 'db:space',
+          anchor: { resource: 'db:space', id: '' },
+          actions: { manage: true },
+        },
+      ],
+      owner: orgOwner,
+    });
+    await expect(
+      permixOf([{ entries: [], owner: throwingOwnerA }], throwingShared),
+    ).rejects.toThrow();
+    expect(throwingShared.size).toBe(0);
+
+    // Succeeding cycle: both [A, B] and [B, A] orders must match fresh builds without caching truncated stubs.
+    const ownerA: Permissions = [
+      { entries: [{ resource: 'db:space', id: 's1', actions: { manage: true } }] },
     ];
-    ownerA.push(
-      { entries: [{ resource: 'db:organization', id: 'o1', actions: { own: true } }] },
-      {
-        entries: [
-          {
-            resource: 'db:space',
-            anchor: { resource: 'db:space', id: 's1' },
-            actions: { manage: true },
-          },
-        ],
-        owner: ownerB,
-      },
+    const ownerB: Permissions = [viaSpace(ownerA)];
+    ownerA.unshift(viaSpace(ownerB));
+
+    for (const order of [
+      [ownerA, ownerB],
+      [ownerB, ownerA],
+    ]) {
+      const cycleShared: BuiltOwners = new Map();
+      for (const owner of order) {
+        const fresh = await permixOf<string>([viaSpace(owner)]);
+        const shared = await permixOf<string>([viaSpace(owner)], cycleShared);
+        expect(check(shared, schema, { resource: 'db:space', record: s1 }, 'manage')).toBe(
+          check(fresh, schema, { resource: 'db:space', record: s1 }, 'manage'),
+        );
+        expect(check(shared, schema, { resource: 'db:space', record: s1 }, 'manage')).toBe(true);
+      }
+      expect(cycleShared.size).toBe(0);
+    }
+
+    // Acyclic 10-layer two-wide diamond above A <-> B caches the acyclic prefix instead of rebuilding O(2^d) times.
+    let buildCount = 0;
+    const countingMap = new Map() as BuiltOwners;
+    const originalSet = countingMap.set.bind(countingMap);
+    countingMap.set = (key, value) => {
+      if (typeof value === 'symbol') buildCount++;
+      return originalSet(key, value);
+    };
+    let layer: Permissions[] = [ownerA];
+    for (let i = 0; i < 10; i++) layer = [layer.map(viaSpace), layer.map(viaSpace)];
+    const topPermissions: Permissions = layer.map(viaSpace);
+    const diamondShared = await permixOf<string>(topPermissions, countingMap);
+    const diamondFresh = await permixOf<string>(topPermissions);
+    expect(check(diamondShared, schema, { resource: 'db:space', record: s1 }, 'manage')).toBe(
+      check(diamondFresh, schema, { resource: 'db:space', record: s1 }, 'manage'),
     );
-    const holderA = await permixOf<string>(
-      [
-        {
-          entries: [
-            {
-              resource: 'db:space',
-              anchor: { resource: 'db:space', id: 's1' },
-              actions: { manage: true },
-            },
-          ],
-          owner: ownerA,
-        },
-      ],
-      cycleShared,
-    );
-    const holderB = await permixOf<string>(
-      [
-        {
-          entries: [
-            {
-              resource: 'db:space',
-              anchor: { resource: 'db:space', id: 's1' },
-              actions: { manage: true },
-            },
-          ],
-          owner: ownerB,
-        },
-      ],
-      cycleShared,
-    );
-    const freshB = await permixOf<string>([
-      {
-        entries: [
-          {
-            resource: 'db:space',
-            anchor: { resource: 'db:space', id: 's1' },
-            actions: { manage: true },
-          },
-        ],
-        owner: ownerB,
-      },
-    ]);
-    expect(check(holderA, schema, { resource: 'db:space', record: s1 }, 'manage')).toBe(true);
-    expect(check(holderB, schema, { resource: 'db:space', record: s1 }, 'manage')).toBe(
-      check(freshB, schema, { resource: 'db:space', record: s1 }, 'manage'),
-    );
-    expect(check(holderB, schema, { resource: 'db:space', record: s1 }, 'manage')).toBe(true);
+    expect(check(diamondShared, schema, { resource: 'db:space', record: s1 }, 'manage')).toBe(true);
+    // 20 acyclic diamond nodes cached once + 2 leaf calls into the 2-node cycle (A, B) = 24 builds (vs 4,094 uncached).
+    expect(buildCount).toBe(24);
+    expect(countingMap.size).toBe(20);
   });
 });
