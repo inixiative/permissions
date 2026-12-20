@@ -1,4 +1,7 @@
-import { engineGlobals } from '@inixiative/json-rules';
+import { engineGlobals } from '@inixiative/globals';
 
 export const withExactStrings = <T>(fn: () => T): T =>
-  engineGlobals.with({ string: { caseInsensitive: false, fuzzy: false } }, fn);
+  engineGlobals.with(
+    { 'jsonRules.string.caseInsensitive': false, 'jsonRules.string.fuzzy': false },
+    fn,
+  );

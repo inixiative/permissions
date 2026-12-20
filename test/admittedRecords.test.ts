@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import type { FieldEntry, FieldMap, ModelEntry } from '@inixiative/field-map';
+import { engineGlobals } from '@inixiative/globals';
 import {
   ArrayOperator,
   type Condition,
   check as checkRule,
   DateOperator,
-  engineGlobals,
   Operator,
   toPrisma,
 } from '@inixiative/json-rules';
@@ -347,27 +347,30 @@ const assertParity = (
     actionOrRule,
   );
   // Differential check under ambient caseInsensitive: true & fuzzy: true to verify exact-string stamping.
-  engineGlobals.with({ string: { caseInsensitive: true, fuzzy: true } }, () => {
-    for (const row of rows) {
-      const expected = check(
-        permix,
-        {
-          resource,
-          record: row,
-          ...(options.bridgeData ? { bridgeData: options.bridgeData } : {}),
-          ...(options.additionalRules ? { additionalRules: options.additionalRules } : {}),
-        },
-        actionOrRule,
-      );
-      const actual = checkRule(cond, row) === true;
-      expect(actual).toBe(expected);
-    }
-    if (options.compilePrisma !== false) {
-      const model = resource.split(':')[1] as string;
-      const plan = toPrisma(cond, { map: dbMap, model });
-      expect(plan).toBeDefined();
-    }
-  });
+  engineGlobals.with(
+    { 'jsonRules.string.caseInsensitive': true, 'jsonRules.string.fuzzy': true },
+    () => {
+      for (const row of rows) {
+        const expected = check(
+          permix,
+          {
+            resource,
+            record: row,
+            ...(options.bridgeData ? { bridgeData: options.bridgeData } : {}),
+            ...(options.additionalRules ? { additionalRules: options.additionalRules } : {}),
+          },
+          actionOrRule,
+        );
+        const actual = checkRule(cond, row) === true;
+        expect(actual).toBe(expected);
+      }
+      if (options.compilePrisma !== false) {
+        const model = resource.split(':')[1] as string;
+        const plan = toPrisma(cond, { map: dbMap, model });
+        expect(plan).toBeDefined();
+      }
+    },
+  );
   return cond;
 };
 

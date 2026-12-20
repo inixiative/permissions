@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { engineGlobals, Operator } from '@inixiative/json-rules';
+import { engineGlobals } from '@inixiative/globals';
+import { Operator } from '@inixiative/json-rules';
 import {
   createPermissions,
   type EntitlementEntry,

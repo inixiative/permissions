@@ -13,7 +13,7 @@ describe('the published types', () => {
       expect(build.exitCode).toBe(0);
       for (const file of ['index.d.ts', 'index.d.cts']) {
         const dts = readFileSync(join(outDir, file), 'utf8');
-        expect(dts).toContain("declare module '@inixiative/json-rules'");
+        expect(dts).toContain("declare module '@inixiative/globals'");
         expect(dts).toContain("'permissions.idField': string");
       }
     } finally {

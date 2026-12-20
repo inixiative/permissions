@@ -1,3 +1,8 @@
+## 1.4.0 — settings move to `@inixiative/globals` (Breaking)
+
+- **Breaking: `@inixiative/globals` and `@inixiative/json-rules` `^4.14.0` are peer dependencies.** Install both beside permissions. json-rules was a regular dependency, so an app could end up with a second copy.
+- **`permissions.idField` is set through `engineGlobals` from `@inixiative/globals`.** Its path and default are unchanged.
+
 ## 1.3.0 — `orActionRules` and `ruleFieldEqualsValue`
 
 - **`orActionRules(rules)`**: combines `ActionRule`s with disjunction (`any`), dropping `undefined`/`null`/`false`, absorbing `true`, and flattening plain nested `{ any }` groups (`null` when empty).

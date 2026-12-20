@@ -488,7 +488,7 @@ Rules outside the schema are judged against the declaration too: see
 ## The check engine
 
 ```ts
-import { engineGlobals } from '@inixiative/json-rules';
+import { engineGlobals } from '@inixiative/globals';
 import { makeRebacCheck, type SchemaMap } from '@inixiative/permissions';
 
 // the one schemaMap the walk reads: the models' relations and foreign keys (an @inixiative/field-map

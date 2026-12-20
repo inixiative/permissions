@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { engineGlobals } from '@inixiative/json-rules';
+import { engineGlobals } from '@inixiative/globals';
 import { createPermissions } from '../index';
 import { checkWithRules, mapOf, type Rules } from './schemaMaps';
 
