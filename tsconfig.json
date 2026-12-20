@@ -1,4 +1,4 @@
 {
   "extends": "@inixiative/config/tsconfig/base.json",
-  "exclude": ["dist"]
+  "exclude": ["dist", "test/consumer"]
 }

@@ -1054,8 +1054,8 @@ could pass on only a copy of `manage` on s1).
 actions on `resource` that `action` delegates to (bare name or top-level `any`), itself included —
 holding any of them grants `action`. `capAtRole` keeps a delegate's entries at its ceiling by it.
 
-Permissions evaluates every rule with exact strings (json-rules `string.caseInsensitive` and
-`string.fuzzy` off), whatever the app sets globally, so grant time and read time always agree; a
+Permissions evaluates every rule with exact strings (json-rules' `jsonRules.string.caseInsensitive`
+and `jsonRules.string.fuzzy` off), whatever the app sets globally, so grant time and read time always agree; a
 leaf that wants case-insensitivity says so itself, and such a leaf never narrows.
 
 An action's rule is ReBAC (walks to parents) plus ABAC (`{ rule }` conditions on the record,

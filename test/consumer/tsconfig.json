@@ -1,0 +1,11 @@
+{
+  "extends": "../../tsconfig.json",
+  "include": ["./settings.mts", "./settings.cts"],
+  "exclude": [],
+  "compilerOptions": {
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
+    "types": [],
+    "verbatimModuleSyntax": false
+  }
+}
