@@ -84,14 +84,22 @@ describe('permissions.idField', () => {
       },
       permissions: { 'db:Doc': { actions: { read: nullBesideId } } },
     };
-    const read = makeRebacCheck(schemaMap);
+    const named = makeRebacCheck(schemaMap);
+    // Its own rule is valid under either field, so only the inline rule can be refused.
+    const inline = makeRebacCheck({
+      ...schemaMap,
+      permissions: { 'db:Doc': { actions: { read: null } } },
+    });
     const permix = createPermissions();
     const subject = {
       resource: 'db:Doc' as const,
       record: { id: 'd1', uuid: 'u1', other: null },
     };
 
-    for (const asked of ['read', nullBesideId]) {
+    for (const [read, asked] of [
+      [named, 'read'],
+      [inline, nullBesideId],
+    ] as const) {
       const readsUnder = (idField: string) =>
         engineGlobals.withAsync({ 'permissions.idField': idField }, async () => {
           await Promise.resolve();

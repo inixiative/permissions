@@ -494,7 +494,8 @@ import { makeRebacCheck, type SchemaMap } from '@inixiative/permissions';
 // the one schemaMap the walk reads: the models' relations and foreign keys (an @inixiative/field-map
 // FieldMap, as `field-map generate` writes it), the polymorphic models' kinds, and the rules
 const schemaMap: SchemaMap = { fieldMaps: { db: prismaMap }, polymorphismRegistries: { db: polymorphismRegistry }, permissions };
-// the field a record's grants are keyed by: `id` unless set (`uuid`, `_id`, `ID`…), once, at boot
+// the field a record's grants are keyed by: `id` unless set (`uuid`, `_id`, `ID`…), once, at boot,
+// before any schema map, holder or check is made: those keep what they were built with
 engineGlobals.set('permissions.idField', 'uuid');
 const check = makeRebacCheck(schemaMap);
 
