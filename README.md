@@ -491,12 +491,14 @@ Rules outside the schema are judged against the declaration too: see
 import { engineGlobals } from '@inixiative/globals';
 import { makeRebacCheck, type SchemaMap } from '@inixiative/permissions';
 
+// The field a record's grants are keyed by: `id` unless set (`uuid`, `_id`, `ID`…). Set it once at
+// boot, before creating schema maps, holders or checks, and do not change it afterward: checks read
+// the current field, while annotations and installed entitlements may keep earlier validation results.
+engineGlobals.set('permissions.idField', 'uuid');
+
 // the one schemaMap the walk reads: the models' relations and foreign keys (an @inixiative/field-map
 // FieldMap, as `field-map generate` writes it), the polymorphic models' kinds, and the rules
 const schemaMap: SchemaMap = { fieldMaps: { db: prismaMap }, polymorphismRegistries: { db: polymorphismRegistry }, permissions };
-// the field a record's grants are keyed by: `id` unless set (`uuid`, `_id`, `ID`…), once, at boot,
-// before any schema map, holder or check is made: those keep what they were built with
-engineGlobals.set('permissions.idField', 'uuid');
 const check = makeRebacCheck(schemaMap);
 
 check(permix, { resource: 'db:Membership', record }, 'manage');
