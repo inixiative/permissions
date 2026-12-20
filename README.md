@@ -849,7 +849,7 @@ where `read` delegates up to `manage`. One applies when all three hold:
 - **`where` holds.** The `where` is plain json-rules over the record at that node, `field` and `path` both
   starting there and free to climb hydrated parents (`space.organizationId`). Whatever referred to
   the holder (its own id, its user) is written in as a literal when the grant is made. A `where`
-  is positive (json-rules `validateRule(where, { positive: true })`): no negation, `isEmpty`,
+  is positive (json-rules `validateRule(where, permissionRuleOptions())`): no negation, `isEmpty`,
   `notExists`, `if`/`then`/`else`, array or aggregate rule, so it never passes on what is not
   loaded; "no value" is `equals null` beside an `exists` on the row's key (below). `where: false` is a `where` that fails, not its absence;
   `where: null` is refused at setup.
