@@ -9,7 +9,7 @@ import {
   issuesOfDelegationBackToOwnAction,
   type PlaceOfActionRule,
 } from './issuesOfDelegationBackToOwnAction';
-import { idField } from './recordId';
+import { permissionRuleOptions } from './permissionRuleOptions';
 import { resolvedSchemaMap } from './resolvedSchemaMap';
 import { issuesForRuleReadsOutsideLens, whyResourceIsNoPlaceForARule } from './ruleReads';
 import type { ActionRule } from './types';
@@ -59,7 +59,7 @@ const issues = (rule: unknown, path: string): ValidationIssue[] => {
   if ('arrayOperator' in node && hasOnly(node, ['rel', 'arrayOperator', 'condition']))
     return listIssues(node, path);
   if ('rule' in node && hasOnly(node, ['rule']))
-    return validateRule(node.rule, { positive: true, rowKey: idField() }).errors.map((issue) => ({
+    return validateRule(node.rule, permissionRuleOptions()).errors.map((issue) => ({
       ...issue,
       path: `${path}.rule${issue.path.slice(1)}`,
     }));
