@@ -1,7 +1,7 @@
 ## 1.4.0 — settings move to `@inixiative/globals` (Breaking)
 
 - **Breaking: `@inixiative/globals` and `@inixiative/json-rules` `^4.14.0` are peer dependencies.** Install both beside permissions. json-rules was a regular dependency, so an app could end up with a second copy.
-- **`permissions.idField` is set through `engineGlobals` from `@inixiative/globals`.** Its path and default are unchanged.
+- **`permissions.idField` is set through `engineGlobals` from `@inixiative/globals`.** Its path and default are unchanged. `PermissionsEngineGlobals` is keyed by setting name (`idField`).
 - **Fixed: a CommonJS TypeScript consumer got the ESM types**, so `engineGlobals.set('permissions.idField', …)` did not typecheck there.
 
 ## 1.3.0 — `orActionRules` and `ruleFieldEqualsValue`
