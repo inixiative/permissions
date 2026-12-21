@@ -10,6 +10,8 @@
     "dist",
     "README.md",
     "COMPARISON.md",
+    "docs/REFERENCE.md",
+    "docs/VERBS.md",
     "LICENSE"
   ],
   "scripts": {

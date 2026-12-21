@@ -3,7 +3,7 @@
 Every operation this library performs has one verb, one name that says the action, and one
 implementation. `test/verbs.test.ts` enforces it: every exported function must appear in this file,
 and each internal verb below lives only in the module that owns it. Nouns (resource, action, grant,
-entitlement, anchor, actor, permix) are in the README's Vocabulary table.
+entitlement, anchor, actor, permix) are in the [Vocabulary table](./REFERENCE.md#vocabulary).
 
 Before naming anything here, read this file and json-rules' `docs/VERBS.md`. Use the verb that
 exists; add a row when the operation is new. A name is close to a full sentence: what it does to
