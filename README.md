@@ -488,14 +488,17 @@ Rules outside the schema are judged against the declaration too: see
 ## The check engine
 
 ```ts
-import { engineGlobals } from '@inixiative/json-rules';
+import { engineGlobals } from '@inixiative/globals';
 import { makeRebacCheck, type SchemaMap } from '@inixiative/permissions';
+
+// The field a record's grants are keyed by: `id` unless set (`uuid`, `_id`, `ID`…). Set it once at
+// boot, before creating schema maps, holders or checks, and do not change it afterward: checks read
+// the current field, while annotations and installed entitlements may keep earlier validation results.
+engineGlobals.set('permissions.idField', 'uuid');
 
 // the one schemaMap the walk reads: the models' relations and foreign keys (an @inixiative/field-map
 // FieldMap, as `field-map generate` writes it), the polymorphic models' kinds, and the rules
 const schemaMap: SchemaMap = { fieldMaps: { db: prismaMap }, polymorphismRegistries: { db: polymorphismRegistry }, permissions };
-// the field a record's grants are keyed by: `id` unless set (`uuid`, `_id`, `ID`…), once, at boot
-engineGlobals.set('permissions.idField', 'uuid');
 const check = makeRebacCheck(schemaMap);
 
 check(permix, { resource: 'db:Membership', record }, 'manage');
@@ -849,7 +852,7 @@ where `read` delegates up to `manage`. One applies when all three hold:
 - **`where` holds.** The `where` is plain json-rules over the record at that node, `field` and `path` both
   starting there and free to climb hydrated parents (`space.organizationId`). Whatever referred to
   the holder (its own id, its user) is written in as a literal when the grant is made. A `where`
-  is positive (json-rules `validateRule(where, { positive: true })`): no negation, `isEmpty`,
+  is positive (json-rules `validateRule(where, permissionRuleOptions())`): no negation, `isEmpty`,
   `notExists`, `if`/`then`/`else`, array or aggregate rule, so it never passes on what is not
   loaded; "no value" is `equals null` beside an `exists` on the row's key (below). `where: false` is a `where` that fails, not its absence;
   `where: null` is refused at setup.
@@ -1054,8 +1057,8 @@ could pass on only a copy of `manage` on s1).
 actions on `resource` that `action` delegates to (bare name or top-level `any`), itself included —
 holding any of them grants `action`. `capAtRole` keeps a delegate's entries at its ceiling by it.
 
-Permissions evaluates every rule with exact strings (json-rules `string.caseInsensitive` and
-`string.fuzzy` off), whatever the app sets globally, so grant time and read time always agree; a
+Permissions evaluates every rule with exact strings (json-rules' `jsonRules.string.caseInsensitive`
+and `jsonRules.string.fuzzy` off), whatever the app sets globally, so grant time and read time always agree; a
 leaf that wants case-insensitivity says so itself, and such a leaf never narrows.
 
 An action's rule is ReBAC (walks to parents) plus ABAC (`{ rule }` conditions on the record,

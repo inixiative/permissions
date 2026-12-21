@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AnnoValue, FieldMap } from '@inixiative/field-map';
-import { engineGlobals, type JoinedBridge } from '@inixiative/json-rules';
+import { engineGlobals } from '@inixiative/globals';
+import type { JoinedBridge } from '@inixiative/json-rules';
 import {
   type ActionRule,
   capAtRole,

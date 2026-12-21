@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { engineGlobals } from '@inixiative/json-rules';
-import { createPermissions } from '../index';
-import { checkWithRules, mapOf, type Rules } from './schemaMaps';
+import { engineGlobals } from '@inixiative/globals';
+import { type ActionRule, createPermissions, makeRebacCheck, type SchemaMap } from '../index';
+import { checkWithRules, mapOf, type Rules, stringColumn } from './schemaMaps';
 
 const schema: Rules = {
   permissions: {
@@ -63,5 +63,54 @@ describe('permissions.idField', () => {
     engineGlobals.set('permissions.idField', 'uuid');
     const record = { resource: 'db:organization', record: { id: 'o-uuid' } };
     expect(check(await granted('o-uuid'), schema, record, 'manage')).toBe(false);
+  });
+
+  test('one check judges a rule again under another idField, in turn and at the same time', async () => {
+    const nullBesideId: ActionRule = {
+      rule: {
+        all: [
+          { field: 'id', operator: 'exists' },
+          { field: 'other', operator: 'equals', value: null },
+        ],
+      },
+    };
+    const schemaMap: SchemaMap = {
+      fieldMaps: {
+        db: {
+          models: {
+            Doc: { fields: { id: stringColumn, uuid: stringColumn, other: stringColumn } },
+          },
+        },
+      },
+      permissions: { 'db:Doc': { actions: { read: nullBesideId } } },
+    };
+    const named = makeRebacCheck(schemaMap);
+    // Its own rule is valid under either field, so only the inline rule can be refused.
+    const inline = makeRebacCheck({
+      ...schemaMap,
+      permissions: { 'db:Doc': { actions: { read: null } } },
+    });
+    const permix = createPermissions();
+    const subject = {
+      resource: 'db:Doc' as const,
+      record: { id: 'd1', uuid: 'u1', other: null },
+    };
+
+    for (const [read, asked] of [
+      [named, 'read'],
+      [inline, nullBesideId],
+    ] as const) {
+      const readsUnder = (idField: string) =>
+        engineGlobals.withAsync({ 'permissions.idField': idField }, async () => {
+          await Promise.resolve();
+          return read(permix, subject, asked);
+        });
+      expect(await readsUnder('id')).toBe(true);
+      // Under `uuid` the null check has no `exists` on its row's key beside it.
+      await expect(readsUnder('uuid')).rejects.toThrow(/well-formed positive rule/);
+      const [underId, underUuid] = await Promise.allSettled([readsUnder('id'), readsUnder('uuid')]);
+      expect(underId).toMatchObject({ status: 'fulfilled', value: true });
+      expect(underUuid.status).toBe('rejected');
+    }
   });
 });

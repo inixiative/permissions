@@ -109,8 +109,8 @@ describe('the values of the where a grant copies onto its pseudo records', () =>
 
 describe("the app's json-rules string settings never reach permissions (R99)", () => {
   test('with case-insensitive strings on globally, a where and a kind leaf still match exactly', async () => {
-    const { engineGlobals } = await import('@inixiative/json-rules');
-    engineGlobals.set('string.caseInsensitive', true);
+    const { engineGlobals } = await import('@inixiative/globals');
+    engineGlobals.set('jsonRules.string.caseInsensitive', true);
     try {
       const reader = createPermissions();
       await reader.setup({

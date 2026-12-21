@@ -1,4 +1,4 @@
-import { engineGlobals, registerEngineGlobals } from '@inixiative/json-rules';
+import { engineGlobals, registerEngineGlobals } from '@inixiative/globals';
 import type { Row } from './types';
 
 registerEngineGlobals('permissions', { idField: 'id' });

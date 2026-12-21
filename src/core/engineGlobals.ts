@@ -1,6 +1,6 @@
-import type { EngineGlobalValues } from '@inixiative/json-rules';
+import type { EngineGlobalDefaults } from '@inixiative/globals';
 
-declare module '@inixiative/json-rules' {
+declare module '@inixiative/globals' {
   interface EngineGlobalValues {
     /** The field a record's grants are keyed by: `id` unless the app sets another (`uuid`, `_id`). */
     'permissions.idField': string;
@@ -8,8 +8,8 @@ declare module '@inixiative/json-rules' {
 }
 
 /**
- * The engine settings this package registers, under the `permissions.` namespace in `engineGlobals`.
- * Exported so the d.ts bundle keeps the augmentation above: a consumer's
- * `engineGlobals.set('permissions.idField', 'uuid')` typechecks without redeclaring it.
+ * The engine settings this package registers, by name. Exported so the d.ts bundle keeps the
+ * declaration above: a consumer's `engineGlobals.set('permissions.idField', 'uuid')` typechecks
+ * without redeclaring it.
  */
-export type PermissionsEngineGlobals = Pick<EngineGlobalValues, 'permissions.idField'>;
+export type PermissionsEngineGlobals = EngineGlobalDefaults<'permissions'>;

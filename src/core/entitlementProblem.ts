@@ -1,6 +1,6 @@
 import { validateRule } from '@inixiative/json-rules';
+import { permissionRuleOptions } from './permissionRuleOptions';
 import type { EntitlementEntry } from './permix';
-import { idField } from './recordId';
 import type { Anchor } from './types';
 
 const isAnchor = (value: unknown): value is Anchor =>
@@ -37,7 +37,7 @@ export const entitlementProblem = (entry: EntitlementEntry): string | null => {
   if (entry.where === null)
     return '`where: null` is not a rule: omit `where` for none, or write the rule';
   if (entry.where !== undefined) {
-    const result = validateRule(entry.where, { positive: true, rowKey: idField() });
+    const result = validateRule(entry.where, permissionRuleOptions());
     if (!result.ok)
       return `invalid entitlement \`where\`: ${result.errors.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`;
   }

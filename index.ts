@@ -20,6 +20,7 @@ export {
   whyEntitlementWhereLeavesLens,
 } from './src/core/lens';
 export { orActionRules } from './src/core/orActionRules';
+export { permissionRuleOptions } from './src/core/permissionRuleOptions';
 export {
   type ActionState,
   createPermissions,
