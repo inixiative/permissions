@@ -240,7 +240,7 @@ describe('a null check beside its row key', () => {
     expect(chat([{ id: 'p2', userId: 'u2', leftAt: null }])).toBe(false);
   });
 
-  test('an entitlement where and a stored rule are judged by the same gate', async () => {
+  test('an entitlement where and a stored rule require the same row evidence for a null check', async () => {
     const entry = (where: EntitlementEntry['where']): EntitlementEntry => ({
       resource: 'db:doc',
       anchor: { resource: 'db:organization', id: 'o1', path: 'organization' },

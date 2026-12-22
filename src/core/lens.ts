@@ -42,6 +42,7 @@ import {
   suppliedSetAt,
 } from './supplied';
 import type { ActionRule } from './types';
+import { conjuncts, isExclusion, validateEntitlementWhere } from './whereConjuncts';
 
 /** Chains of at most `depth` relations; a row's lens (one kind per polymorphic model) is reported over `report`, refused over `refuse`. */
 export const relationLensLimits = { depth: 20, report: 1_000, refuse: 10_000 };
@@ -526,14 +527,35 @@ export const isDateTimePathInRuleLens = (
   );
 };
 
-/** Why an entitlement `where` read at `at` leaves the lens, or null. */
+/** Why a where is invalid at this row, including exclusions that do not fit their field. */
 export const whyWhereLeavesLensAtRow = (
   schemaMap: ResolvedSchemaMap,
   at: LensesAtRow,
   where: Condition | undefined,
 ): string | null => {
-  if (typeof where !== 'object' || where === null || !at.lens) return null;
-  return freezeThenJudgeOnce(where, at.lens, () => {
+  if (typeof where !== 'object' || where === null) return null;
+  const lens = at.lens;
+  return freezeThenJudgeOnce(where, lens ?? schemaMap, () => {
+    // why: a custom PermixLike can supply entries without going through setup
+    if (!validateEntitlementWhere(where).ok) return 'invalid entitlement `where`';
+    if (!lens)
+      return conjuncts(where).some(isExclusion) ? 'an exclusion needs a mapped field' : null;
+    // why: comparing unlike types can satisfy an exclusion even when the intended values match
+    for (const part of conjuncts(where)) {
+      if (!isExclusion(part)) continue;
+      const path = walkLensPath(lens, part.field);
+      if (
+        path.outcome !== 'resolved' ||
+        path.terminal.entry.isList ||
+        !(
+          path.terminal.entry.kind === 'enum' ||
+          (path.terminal.entry.kind === 'scalar' &&
+            ['String', 'Int', 'Float', 'Boolean'].includes(path.terminal.entry.type))
+        ) ||
+        !validateRuleInLens(part, lens).ok
+      )
+        return `an exclusion on \`${part.field}\` needs a matching scalar field and literal`;
+    }
     const misses = issuesForReadsOutsideLens(schemaMap, at, where, '$', { supplied: false }).filter(
       issueRefusesTheRead,
     );
@@ -543,7 +565,7 @@ export const whyWhereLeavesLensAtRow = (
   });
 };
 
-/** Why an entitlement `where` at `resource` reads outside the lens, or null. Frozen on first use. */
+/** Why an entitlement where is invalid or leaves the resource's lens, or null. Frozen on first use. */
 export const whyEntitlementWhereLeavesLens = (
   schemaMap: SchemaMap,
   resource: string,

@@ -880,11 +880,19 @@ where `read` delegates up to `manage`. One applies when all three hold:
   sent.
 - **`where` holds.** The `where` is plain json-rules over the record at that node, `field` and `path` both
   starting there and free to climb hydrated parents (`space.organizationId`). Whatever referred to
-  the holder (its own id, its user) is written in as a literal when the grant is made. A `where`
-  is positive (json-rules `validateRule(where, permissionRuleOptions())`): no negation, `isEmpty`,
-  `notExists`, `if`/`then`/`else`, array or aggregate rule, so it never passes on what is not
-  loaded; "no value" is `equals null` beside an `exists` on the row's key (below). `where: false` is a `where` that fails, not its absence;
-  `where: null` is refused at setup.
+  the holder (its own id, its user) is written in as a literal when the grant is made.
+  Positive conditions support `equals null` beside `exists` on the row key. A plain outer `all`
+  can also contain `notEquals` with one string, finite number or boolean, or `notIn` with a
+  nonempty list of those literals. Each exclusion needs a plain `exists` on the exact same
+  field path in that `all`. A single guard covers multiple exclusions on its field. Missing
+  and null values fail. Nested exclusions, field comparisons in exclusions, extra operator
+  options and other negative operators are refused. `where: false` always fails. Setup refuses
+  `where: null`.
+  Validate the shape with `entitlementProblem(entry)`. At grant and read time the lens also
+  checks that the literal fits a single mapped String, Boolean, Int, Float or enum field.
+  These types compare directly to JSON primitives. For example, Decimal columns can have
+  multiple string representations of the same number. Supply records of the declared types. Exclusions admit new values, so use `in` for a closed
+  set of allowed states. A separate grant can still admit the record.
 - **The grantor is still in control.** The owner's permissions, walked from this very record through
   the normal schema, allow the action being asked, not the one held: a `manage` entitlement
   whose grantor is down to `read` still answers `read`, and every owner up a chain is asked the
@@ -896,8 +904,8 @@ where `read` delegates up to `manage`. One applies when all three hold:
 
 `setup` refuses an entitlement without an `owner`, a `where` without a `anchor`, an `anchor` on
 another resource without a `path` or on its own resource with one, an `id` beside a
-`anchor` (a single row is `where: { field: 'id', … }`), a non-boolean action, `where: null`, a
-malformed or non-positive rule, or a `grantsBelow` that is not `true` or sits beside a `where`, before touching any state; `entitlementProblem(entry)` names the
+`anchor` (a single row is `where: { field: 'id', … }`), a non-boolean action, `where: null`, an
+invalid `where`, or a `grantsBelow` that is not `true` or sits beside a `where`, before touching any state; `entitlementProblem(entry)` names the
 problem (or returns `null`), so stored entries can be filtered before they are installed. An entitlement the holder already holds from the same owner (identical, or the same with fewer actions) is a no-op; two alike but for their `ref` or their `grantsBelow` are two rows; `coversEntitlement(held, entry)` and `withoutRedundantEntitlements(entries)` apply the same rule to a list before it is stored. `replace: true` clears entitlements with the table. `getJSON`
 carries grants only. Tenancy is as live as the owner's grants are id-keyed: an owner's permissions with a
 resource-wide grant, or the superadmin flag, short-circuits before any walk.
@@ -933,7 +941,7 @@ delegatedWhere(slack, general); // { all: [general, slack] }
 delegatedWhere({ all: [slack, team] }, general); // { all: [general, slack, team] }
 ```
 
-**No negative rules.** A check throws when any rule of the schema, or a rule passed to it, is one
+**Action rules stay positive.** A check throws when any rule of the schema, or a rule passed to it, is one
 `validateActionRule` refuses, negated ones (`notEquals`, `notIn`, …) included; the schema is judged
 whole on first use, so it throws for every caller, a superadmin too. The same first use refuses
 a schema that reads outside the [relation lens](#what-a-rule-may-read-the-relation-lens), and
@@ -957,7 +965,7 @@ What a pseudo record holds:
 - **One record per polymorphic kind.** A polymorphic step gives one record for each kind whose
   foreign keys the step uses, each with its owner row built from the rows above the anchor, along
   every relation that leads there.
-- **Only the kinds the `where` allows.** The `where`'s root leaves (the `where` itself, or each
+- **Only positive conditions can remove kinds.** Exclusions never reduce the set the writer must cover. The `where`'s positive root leaves (the `where` itself, or each
   leaf of its top `all`; nothing nested) on the first step's kind field with a literal `value` are
   checked on each record's kind, and a kind a leaf fails is dropped (`ownerModel in [Organization,
   Space]` keeps those two). No other leaf drops a record: dropping one loosens the grant, so only
@@ -1418,9 +1426,10 @@ and declare in the map any computed value a rule reads.
   `true`, and flattening plain nested `any` groups (`null` when empty).
 - `ruleFieldEqualsValue(field, value)` builds a positive literal equality leaf (`{ rule: { field,
   operator: 'equals', value } }`), paired with `ruleFieldEqualsPath(field, path)`.
-- `permissionRuleOptions()` returns the `json-rules` `validateRule` options this package enforces on
-  every `{ rule }` and entitlement `where` (positive rules plus `equals null` paired with `exists`
-  on `permissions.idField`), so UI editors offer only what `check` accepts.
+- `permissionRuleOptions()` returns the `json-rules` validation options for positive action rules,
+  including `equals null` paired with `exists` on `permissions.idField`. Entitlement editors use
+  `entitlementProblem(entry)` and `whyEntitlementWhereLeavesLens(schemaMap, entry.resource, entry.where)`
+  to check the full `where` including exclusions.
 - `suppliedMapNamesOf(schemaMap)` returns the names of a schema map's supplied maps (those a
   supplied bridge ends in, plus maps joined from them), for editors that list only record maps as
   resources.

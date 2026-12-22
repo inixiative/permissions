@@ -747,6 +747,18 @@ describe('makeRebacAdmittedActors', () => {
     };
     const holderChain = await setupPermix(liveContactEntry, { owner: holderLive });
 
+    const exceptVisibility = (value: string): EntitlementEntry => ({
+      ...liveContactEntry,
+      where: {
+        all: [
+          { field: 'visibility', operator: Operator.exists },
+          { field: 'visibility', operator: Operator.notEquals, value },
+        ],
+      },
+    });
+    const included = exceptVisibility('public');
+    const excluded = exceptVisibility('private');
+
     // 3. Dead granter
     const holderDead = await setupPermix(liveSpaceEntry, { owner: deadOwner });
 
@@ -786,6 +798,18 @@ describe('makeRebacAdmittedActors', () => {
       expected: boolean;
     }[] = [
       { name: 'holderLive', permix: holderLive, entries: [liveSpaceEntry], expected: true },
+      {
+        name: 'included',
+        permix: await setupPermix(included, { owner: holderLive }),
+        entries: [included],
+        expected: true,
+      },
+      {
+        name: 'excluded',
+        permix: await setupPermix(excluded, { owner: holderLive }),
+        entries: [excluded],
+        expected: false,
+      },
       { name: 'holderChain', permix: holderChain, entries: [liveContactEntry], expected: true },
       { name: 'holderDead', permix: holderDead, entries: [liveSpaceEntry], expected: false },
       {

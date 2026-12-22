@@ -2,9 +2,8 @@ import type { ValidateRuleOptions } from '@inixiative/json-rules';
 import { idField } from './recordId';
 
 /**
- * The json-rules options permissions validates every `{ rule }` and entitlement `where` with:
- * positive, a null check allowed beside an `exists` on its row's id field. An editor of either
- * passes the same ones, so it offers what a check accepts.
+ * Positive rules for action editors, including null checks beside an exists on the row key.
+ * Use entitlementProblem for an entitlement, whose where may also include guarded exclusions.
  */
 export const permissionRuleOptions = (): Required<
   Pick<ValidateRuleOptions, 'positive' | 'rowKey'>

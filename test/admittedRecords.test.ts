@@ -501,6 +501,50 @@ describe('makeRebacAdmittedRecords', () => {
     assertParity(p, 'db:Document', 'read', rows, { bridgeData });
   });
 
+  test('an entitlement exclusion requires the field, the anchor and a live owner in checks and reflected records', async () => {
+    const owner = createPermissions();
+    await owner.setup({ resource: 'db:Document', actions: { readViaSpace: true } });
+    const holder = createPermissions();
+    const base = { id: 'd', ownerKind: 'SPACE', spaceId: 's1', space: { id: 's1' } };
+    const rows = [
+      base,
+      { ...base, authorId: null },
+      { ...base, authorId: 'a' },
+      { ...base, authorId: 'A' },
+      { ...base, authorId: 'b', spaceId: 's2', space: { id: 's2' } },
+    ];
+    for (const exclusion of [
+      { operator: Operator.notEquals, value: 'a' },
+      { operator: Operator.notIn, value: ['a', 'c'] },
+    ]) {
+      await holder.setup(
+        {
+          resource: 'db:Document',
+          actions: { readViaSpace: true },
+          anchor: { resource: 'db:Space', path: 'space', id: 's1' },
+          where: {
+            all: [
+              { field: 'authorId', ...exclusion },
+              { field: 'authorId', operator: Operator.exists },
+            ],
+          },
+        },
+        { owner, replace: true },
+      );
+      const cond = assertParity(holder, 'db:Document', 'readViaSpace', rows);
+      expect(rows.map((row) => checkRule(cond, row) === true)).toEqual([
+        false,
+        false,
+        false,
+        true,
+        false,
+      ]);
+    }
+    await owner.setup([], { replace: true });
+    const revoked = assertParity(holder, 'db:Document', 'readViaSpace', rows);
+    expect(rows.some((row) => checkRule(revoked, row) === true)).toBe(false);
+  });
+
   test('polymorphic { rel } does NOT enforce relation.kinds, while polymorphic entitlement anchor.path DOES', async () => {
     const p = createPermissions();
     const owner = createPermissions();

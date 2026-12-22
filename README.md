@@ -95,7 +95,7 @@ check(alicePermix, { resource: 'db:Document', record: doc }, 'read'); // true
 
 Three invariants govern every rule across schemas, stored overrides, entitlements, and reflection:
 
-- **Positive rules only.** Negated operators (`notEquals`, `notIn`, `notExists`, `isEmpty`) are refused at schema load and by `validateActionRule`. A missing column or unloaded relation fails closed instead of passing a negation. Null checks require an `exists` check on the row's id field beside them.
+- **Positive action rules.** Only an entitlement can exclude values within an existing grant. Negated operators (`notEquals`, `notIn`, `notExists`, `isEmpty`) are refused at schema load and by `validateActionRule`. A missing column or unloaded relation fails closed instead of passing a negation. Null checks require an `exists` check on the row's id field beside them.
 - **Exact strings everywhere.** Every check, grant check, and reflected condition forces `caseInsensitive: false` and `fuzzy: false` regardless of application globals.
 - **Serializable policy data.** Schema rules, role grants, entitlements, row rules, tenant rules, and reflected conditions are plain JSON with zero closures. Direct `permix` grants in code may still use callback functions, which static reflection refuses with `callback_grant`.
 
@@ -253,7 +253,7 @@ Every stored rule is judged against a schema-derived [relation lens](./docs/REFE
 
 Static ACLs and raw token scopes break when a resource moves between tenants, when an intermediate grantor loses access, or when a caller wants to delegate a filtered slice of future records.
 
-An **entitlement** is a serializable grant with four parts: the target `resource` and `actions`, an `anchor` reached from the record along `path`, an optional positive `where` narrowing, and an optional `ref` for attribution.
+An **entitlement** is a serializable grant with four parts: the target `resource` and `actions`, an `anchor` reached from the record along `path`, an optional `where` filter, and an optional `ref` for attribution.
 
 ```ts
 import { Operator } from '@inixiative/json-rules';
@@ -273,9 +273,27 @@ await bobPermix.setup([partnerShare], { owner: alicePermix });
 ```
 
 - **`anchor` + `path`:** From a document, the engine follows `space.organization` to confirm it reaches `db:Organization` `o1`. The grant gives Bob no access to the space or organization itself. If a document moves to another organization, the path stops reaching `o1` on the next check. Omit `path` to anchor on a single record.
-- **Arbitrary positive `where` narrowing:** Narrow any entitlement by any positive `@inixiative/json-rules` condition over the record and its hydrated parents. When Bob delegates a narrower slice to a third party, `delegatedWhere(partnerShare.where, addedCondition)` preserves every held conjunct flat inside `all` so downstream delegates can only narrow.
-- **Write-time proof over future records (`makeCanGrantEntitlement`):** Before saving `partnerShare`, build stand-in records with `pseudoRecordsOfEntitlement(schemaMap, partnerShare, hydratedOrg)` (one per polymorphic kind admitted by `anchor` and `where`, with unknown IDs below the anchor) and check every stand-in with `makeCanGrantEntitlement(schemaMap)(alicePermix, partnerShare, standIn)` under no actor context, proving Alice holds `read` for every future matching document before storing the entitlement.
+- **Narrowing with `where`.** Narrow any entitlement by any positive `@inixiative/json-rules` condition over the record and its hydrated parents. When Bob delegates a narrower slice to a third party, `delegatedWhere(partnerShare.where, addedCondition)` preserves every held conjunct flat inside `all` so downstream delegates can only narrow.
+- **Write-time proof over future records (`makeCanGrantEntitlement`):** Before saving `partnerShare`, build stand-in records with `pseudoRecordsOfEntitlement(schemaMap, partnerShare, hydratedOrg)` (one per polymorphic kind admitted by the anchor and positive conditions, with unknown IDs below the anchor) and check every stand-in with `makeCanGrantEntitlement(schemaMap)(alicePermix, partnerShare, standIn)` under no actor context, proving Alice holds `read` for every future matching document before storing the entitlement.
 - **Live multi-hop grantor re-verification:** Because `bobPermix` installs `partnerShare` with `{ owner: alicePermix }`, every read by Bob re-walks `alicePermix` on the real document (and recursively up any further grantor links, such as `organization -> Alice -> Bob`). Demote Alice or move the document and Bob's access stops on the next check without revoking or backfilling rows.
+
+### Exclude values from one entitlement
+
+To share public documents from every current and future project except two, keep the original conditions and add the exclusions with `delegatedWhere`. The example assumes the document map has a string `projectId` column.
+
+```ts
+import { delegatedWhere } from '@inixiative/permissions';
+
+const share: EntitlementEntry = {
+  ...partnerShare,
+  where: delegatedWhere(partnerShare.where,
+    { field: 'projectId', operator: Operator.exists },
+    { field: 'projectId', operator: Operator.notIn, value: ['p1', 'p2'] },
+  ),
+};
+```
+
+The outer `all` must contain a plain `exists` on the same field as each `notEquals` or `notIn`. A missing or null project ID fails. The anchor and grantor still have to match. Another grant can independently allow the same document. Use positive `in` when new values should require approval. See the [field and delegation rules](./docs/REFERENCE.md#granting-one).
 
 ### Every path: `makeRebacPaths`
 

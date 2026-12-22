@@ -1,7 +1,6 @@
-import { validateRule } from '@inixiative/json-rules';
-import { permissionRuleOptions } from './permissionRuleOptions';
 import type { EntitlementEntry } from './permix';
 import type { Anchor } from './types';
+import { validateEntitlementWhere } from './whereConjuncts';
 
 const isAnchor = (value: unknown): value is Anchor =>
   typeof value === 'object' &&
@@ -37,7 +36,7 @@ export const entitlementProblem = (entry: EntitlementEntry): string | null => {
   if (entry.where === null)
     return '`where: null` is not a rule: omit `where` for none, or write the rule';
   if (entry.where !== undefined) {
-    const result = validateRule(entry.where, permissionRuleOptions());
+    const result = validateEntitlementWhere(entry.where);
     if (!result.ok)
       return `invalid entitlement \`where\`: ${result.errors.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`;
   }

@@ -1,3 +1,8 @@
+## 1.5.0 — exclusions in entitlement `where`
+
+- An anchored entitlement can exclude literal values with `notEquals` or `notIn` beside `exists` on the same field in the outer `all`. Missing or null values fail the filter. The writer must cover every kind before exclusions, and a delegated copy keeps every held condition.
+- Action rules remain positive. Editors can check the full entry with `entitlementProblem` and its field map with `whyEntitlementWhereLeavesLens`.
+
 ## 1.4.0 — settings move to `@inixiative/globals` (Breaking)
 
 - **Breaking: `@inixiative/globals` and `@inixiative/json-rules` `^4.14.0` are peer dependencies.** Install both beside permissions. json-rules was a regular dependency, so an app could end up with a second copy.

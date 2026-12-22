@@ -18,7 +18,7 @@ import { fieldOfResource } from './resourceNames';
 import { keysFrom } from './rowKeys';
 import type { ResolvedSchemaMap, SchemaMap } from './schemaMap';
 import type { Row } from './types';
-import { type Leaf, rootLeaves } from './whereConjuncts';
+import { isExclusion, type Leaf, rootLeaves } from './whereConjuncts';
 
 const isScalar = (value: unknown) => value === null || typeof value !== 'object';
 
@@ -107,7 +107,8 @@ export const pseudoRecordsBelowAnchor = <R extends string>(
   anchor: Row,
   where?: Condition,
 ): Row[] => {
-  const leaves = rootLeaves(where);
+  // why: an exclusion may narrow a read, never the kinds a writer must cover
+  const leaves = rootLeaves(where).filter((leaf) => !isExclusion(leaf));
   const recordsOnePerKind = (
     current: R,
     segment: string,
@@ -168,7 +169,7 @@ export const pseudoRecordsBelowAnchor = <R extends string>(
 
 /**
  * The pseudo records a grant is checked on: `pseudoRecordsBelowAnchor` from the hydrated `anchor`
- * along the entry's path, less the kinds of its first step a root leaf of the `where` (the `where`
+ * along the entry's path, less the kinds of its first step a positive root leaf of the `where` (the `where`
  * itself, or a leaf of its top `all`) on the kind field fails, each given the root's exact `equals`
  * values (the path wins over a foreign key the `where` requires), and never its own key: a pseudo
  * record is not a row that is there, so a rule that asks its key to exist fails on it. A self
