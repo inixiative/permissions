@@ -6,7 +6,7 @@
 
 No authorization daemon. No tuple store to sync. No consistency tokens. An allowed 6-hop walk runs in 9.9 µs, and a 3-hop lookup across 10,000 entitlements on the same resource stays flat at 25.0 µs. MIT licensed.
 
-[Compare against 9 other authorization systems](./COMPARISON.md) | [Full technical reference](./docs/REFERENCE.md) | [Verb catalog](./docs/VERBS.md)
+[Compare against 10 other authorization systems](./COMPARISON.md) | [Full technical reference](./docs/REFERENCE.md) | [Verb catalog](./docs/VERBS.md)
 
 ## Four questions from one schema
 
@@ -410,7 +410,7 @@ Entitlement lookup builds a lazy per-holder anchor index on first entitlement ch
 
 ## Documentation
 
-- [How it compares (`COMPARISON.md`)](./COMPARISON.md): sourced feature comparison across 9 other authorization systems, codebase sizes, and scope boundaries.
+- [How it compares (`COMPARISON.md`)](./COMPARISON.md): sourced feature comparison across 10 other authorization systems, codebase sizes, and scope boundaries.
 - [Technical reference (`docs/REFERENCE.md`)](./docs/REFERENCE.md): complete specification covering vocabulary, `ActionRule`, supplied maps, null checks, cross-source bridges, `pseudoField`, `grantsBelow`, delegation helpers (`delegate`, `capAtRole`, `BuiltOwners`), tenant boundaries, the relation lens, every refusal code, and every export.
 - [Verb catalog (`docs/VERBS.md`)](./docs/VERBS.md): one verb per public operation and internal invariant, enforced by `test/verbs.test.ts`.
 - [Changelog (`CHANGELOG.md`)](./CHANGELOG.md): release history through `1.4.0`.
