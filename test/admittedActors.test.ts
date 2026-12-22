@@ -1328,6 +1328,51 @@ describe('makeRebacAdmittedActors', () => {
     expect((caught as ReflectionRefusal).code).toBe('cycle');
   });
 
+  test('actor reflection preserves the organization and the reader check around an exclusion', () => {
+    const empty = createPermissions();
+    const additionalRules = {
+      'db:Contact': {
+        read: {
+          all: [
+            { rule: { field: 'organization.id', operator: Operator.equals, value: 'a' } },
+            { rule: { field: 'actor:User.id', operator: Operator.equals, value: 'reader' } },
+            {
+              rule: {
+                all: [
+                  { field: 'visibility', operator: Operator.exists },
+                  { field: 'visibility', operator: Operator.notEquals, value: 'private' },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    };
+    for (const [organizationId, visibility, allowed] of [
+      ['a', 'open', true],
+      ['b', 'open', false],
+      ['a', 'private', false],
+      ['a', null, false],
+      ['a', undefined, false],
+    ] as const) {
+      const record = {
+        id: 'c',
+        ownerModel: 'Organization',
+        organizationId,
+        organization: { id: organizationId },
+        visibility,
+      };
+      const subject: Subject<Resource> = { resource: 'db:Contact', record, additionalRules };
+      const { requirement } = admittedActors(subject, 'read');
+      for (const id of ['reader', 'other']) {
+        const bridgeData = { 'actor:User': [{ id }] };
+        const expected = allowed && id === 'reader';
+        expect(check(empty, { ...subject, bridgeData }, 'read')).toBe(expected);
+        expect(evalRequirement(requirement, empty, bridgeData)).toBe(expected);
+      }
+    }
+  });
+
   test('per-row permissionRules, factory + per-call additionalRules, and no cross-call leakage', () => {
     const org = { id: 'o1', slug: 'acme' };
     const contactWithRowRule = {

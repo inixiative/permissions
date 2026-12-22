@@ -1123,6 +1123,37 @@ describe('makeRebacAdmittedRecords', () => {
     expect(checkRule(condition, { id: 'orphan' })).not.toBe(true);
   });
 
+  test('only the row holding a guarded exclusion grants access, with its compared column present', () => {
+    const viewer = createPermissions();
+    const shape = {
+      read: {
+        rule: {
+          all: [
+            { field: 'name', operator: Operator.exists },
+            { field: 'name', operator: Operator.notIn, value: ['Private', 'Internal'] },
+          ],
+        },
+      },
+    };
+    const rows = [
+      { id: '1', name: 'Open', permissionRules: shape },
+      { id: '2', name: 'Private', permissionRules: shape },
+      { id: '3', permissionRules: shape },
+      { id: '4', name: null, permissionRules: shape },
+      { id: '5', name: 'Open', permissionRules: null },
+    ];
+    const condition = assertParity(viewer, 'db:Contact', 'read', rows, {
+      rowRuleShapes: { 'db:Contact': [shape] },
+    });
+    expect(rows.map((row) => checkRule(condition, row) === true)).toEqual([
+      true,
+      false,
+      false,
+      false,
+      false,
+    ]);
+  });
+
   test('rowRuleShapes reflects per-row permissionRules cleanly, pins shapes across delegations, and compiles to Prisma', async () => {
     const p = createPermissions();
     await p.setup({ resource: 'db:Space', id: 's-open', actions: { read: true } });

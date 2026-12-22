@@ -95,7 +95,7 @@ check(alicePermix, { resource: 'db:Document', record: doc }, 'read'); // true
 
 Three invariants govern every rule across schemas, stored overrides, entitlements, and reflection:
 
-- **Positive action rules.** Only an entitlement can exclude values within an existing grant. Negated operators (`notEquals`, `notIn`, `notExists`, `isEmpty`) are refused at schema load and by `validateActionRule`. A missing column or unloaded relation fails closed instead of passing a negation. Null checks require an `exists` check on the row's id field beside them.
+- **Guarded exclusions.** Schema actions, row `permissionRules`, tenant `additionalRules` and entitlement `where` accept literal `notEquals` and `notIn` only beside a plain `exists` on the same local scalar field in the condition’s outer `all`. Missing and null values fail that branch. [Keep tenant scope and actor checks outside the filter.](./docs/REFERENCE.md#guarded-exclusions)
 - **Exact strings everywhere.** Every check, grant check, and reflected condition forces `caseInsensitive: false` and `fuzzy: false` regardless of application globals.
 - **Serializable policy data.** Schema rules, role grants, entitlements, row rules, tenant rules, and reflected conditions are plain JSON with zero closures. Direct `permix` grants in code may still use callback functions, which static reflection refuses with `callback_grant`.
 
@@ -244,7 +244,7 @@ const result = validateActionRule(proposedRule, {
   rowRules: doc.permissionRules,
   additionalRules: [tenantRules['db:Document']!], // action-keyed maps for this resource
 });
-// { ok, errors }: catches malformed/negated rules, self-delegation cycles, and reads outside the lens
+// { ok, errors }: catches malformed rules, unguarded negations, self-delegation cycles, and reads outside the lens
 ```
 
 Every stored rule is judged against a schema-derived [relation lens](./docs/REFERENCE.md#what-a-rule-may-read-the-relation-lens) built from your `FieldMap`: undeclared lists, `hydrate: false` relations, unfollowed back-relations, relation cycles, and unknown fields are rejected (for example, `{ rel: 'auditLogs', action: 'read' }` fails if `auditLogs` is not a declared list or followed to-one relation). Scalar columns on any reachable record model (including followed relations such as `db:User`) remain readable for ABAC; to keep a sensitive column unreachable, tag its relation `hydrate: false` or exclude the column from the generated or supplied `FieldMap`. UI editors use `lensesAtRow` and `permissionRuleOptions` to offer only what `check` accepts.
@@ -273,7 +273,7 @@ await bobPermix.setup([partnerShare], { owner: alicePermix });
 ```
 
 - **`anchor` + `path`:** From a document, the engine follows `space.organization` to confirm it reaches `db:Organization` `o1`. The grant gives Bob no access to the space or organization itself. If a document moves to another organization, the path stops reaching `o1` on the next check. Omit `path` to anchor on a single record.
-- **Narrowing with `where`.** Narrow any entitlement by any positive `@inixiative/json-rules` condition over the record and its hydrated parents. When Bob delegates a narrower slice to a third party, `delegatedWhere(partnerShare.where, addedCondition)` preserves every held conjunct flat inside `all` so downstream delegates can only narrow.
+- **Narrowing with `where`.** Narrow any entitlement with positive conditions over the record and its hydrated parents, plus guarded exclusions on the record itself. When Bob delegates a narrower slice to a third party, `delegatedWhere(partnerShare.where, addedCondition)` preserves every held conjunct flat inside `all` so downstream delegates can only narrow.
 - **Write-time proof over future records (`makeCanGrantEntitlement`):** Before saving `partnerShare`, build stand-in records with `pseudoRecordsOfEntitlement(schemaMap, partnerShare, hydratedOrg)` (one per polymorphic kind admitted by the anchor and positive conditions, with unknown IDs below the anchor) and check every stand-in with `makeCanGrantEntitlement(schemaMap)(alicePermix, partnerShare, standIn)` under no actor context, proving Alice holds `read` for every future matching document before storing the entitlement.
 - **Live multi-hop grantor re-verification:** Because `bobPermix` installs `partnerShare` with `{ owner: alicePermix }`, every read by Bob re-walks `alicePermix` on the real document (and recursively up any further grantor links, such as `organization -> Alice -> Bob`). Demote Alice or move the document and Bob's access stops on the next check without revoking or backfilling rows.
 

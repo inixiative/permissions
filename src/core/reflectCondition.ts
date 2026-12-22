@@ -238,7 +238,7 @@ export const reflectCondition = (
   return mapCondition<undefined>(
     condition,
     {
-      // Positive rules forbid `if`, `array`, and `aggregate`; refuse any unsupported shape fail-closed
+      // Permission rules forbid `if`, `array` and `aggregate`. Refuse any unsupported shape.
       // before descending into child slots.
       below: (node) => {
         const shape = conditionShape(node);

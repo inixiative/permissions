@@ -13,6 +13,7 @@ import {
   walkLensPath,
 } from '@inixiative/json-rules';
 import { answerOnce, freezeThenJudgeOnce } from './freezeThenJudgeOnce';
+import { validatePermissionCondition } from './permissionRuleOptions';
 import {
   followedToOneRelationOrWhyNot,
   followedToOneRelationsOf,
@@ -42,7 +43,7 @@ import {
   suppliedSetAt,
 } from './supplied';
 import type { ActionRule } from './types';
-import { conjuncts, isExclusion, validateEntitlementWhere } from './whereConjuncts';
+import { conjuncts, isExclusion } from './whereConjuncts';
 
 /** Chains of at most `depth` relations; a row's lens (one kind per polymorphic model) is reported over `report`, refused over `refuse`. */
 export const relationLensLimits = { depth: 20, report: 1_000, refuse: 10_000 };
@@ -399,6 +400,29 @@ export const issuesForReadsOutsideLens = (
   path: string,
   { supplied }: { supplied: boolean },
 ): ValidationIssue[] => {
+  // why: exclusions need a record column even where positive rules may also read supplied data.
+  // A mismatched literal could admit every row, so it must refuse the read.
+  for (const part of conjuncts(condition)) {
+    if (!isExclusion(part)) continue;
+    const field = fieldOfResource(schemaMap, at.resource, part.field);
+    if (
+      !at.lens ||
+      !field ||
+      field.isList ||
+      !(
+        field.kind === 'enum' ||
+        (field.kind === 'scalar' && ['String', 'Int', 'Float', 'Boolean'].includes(field.type))
+      ) ||
+      !validateRuleInLens(part, at.lens).ok
+    )
+      return [
+        {
+          path,
+          code: 'lens',
+          message: `an exclusion on \`${part.field}\` needs a matching scalar field and literal`,
+        },
+      ];
+  }
   const lens = supplied ? at.rule : at.lens;
   if (!lens) return [];
   return validateRuleInLens(condition, lens).errors.flatMap((issue) => {
@@ -537,25 +561,7 @@ export const whyWhereLeavesLensAtRow = (
   const lens = at.lens;
   return freezeThenJudgeOnce(where, lens ?? schemaMap, () => {
     // why: a custom PermixLike can supply entries without going through setup
-    if (!validateEntitlementWhere(where).ok) return 'invalid entitlement `where`';
-    if (!lens)
-      return conjuncts(where).some(isExclusion) ? 'an exclusion needs a mapped field' : null;
-    // why: comparing unlike types can satisfy an exclusion even when the intended values match
-    for (const part of conjuncts(where)) {
-      if (!isExclusion(part)) continue;
-      const path = walkLensPath(lens, part.field);
-      if (
-        path.outcome !== 'resolved' ||
-        path.terminal.entry.isList ||
-        !(
-          path.terminal.entry.kind === 'enum' ||
-          (path.terminal.entry.kind === 'scalar' &&
-            ['String', 'Int', 'Float', 'Boolean'].includes(path.terminal.entry.type))
-        ) ||
-        !validateRuleInLens(part, lens).ok
-      )
-        return `an exclusion on \`${part.field}\` needs a matching scalar field and literal`;
-    }
+    if (!validatePermissionCondition(where).ok) return 'invalid entitlement `where`';
     const misses = issuesForReadsOutsideLens(schemaMap, at, where, '$', { supplied: false }).filter(
       issueRefusesTheRead,
     );

@@ -10,6 +10,7 @@ import {
   pseudoRecordsOfEntitlement,
   type Row,
   type SchemaMap,
+  validateActionRule,
   validateSchemaMap,
   whyEntitlementWhereLeavesLens,
 } from '../index';
@@ -70,13 +71,19 @@ test('exclusions compare JSON scalar literals to matching single columns', () =>
       },
     },
   };
-  const problem = (field: string, value: string | number | boolean) =>
-    whyEntitlementWhereLeavesLens(map, 'db:Doc', {
+  const problem = (field: string, value: string | number | boolean) => {
+    const rule = {
       all: [
         { field, operator: Operator.exists },
         { field, operator: Operator.notEquals, value },
       ],
-    });
+    };
+    const why = whyEntitlementWhereLeavesLens(map, 'db:Doc', rule);
+    expect(validateActionRule({ rule }, { schemaMap: map, resource: 'db:Doc' }).ok).toBe(
+      why === null,
+    );
+    return why;
+  };
   expect(problem('id', 'a')).toBeNull();
   expect(problem('sequence', 1)).toBeNull();
   expect(problem('hidden', true)).toBeNull();

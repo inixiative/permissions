@@ -594,7 +594,7 @@ describe('entitlements: `from`, `where: false`, negation, superadmin owners, set
     const problem = (condition: Condition) =>
       entitlementProblem({ ...integrationsOfS1, where: condition });
     expect(problem(where)).toBeNull();
-    expect(validateActionRule({ rule: where }).ok).toBe(false);
+    expect(validateActionRule({ rule: where }).ok).toBe(true);
     for (const condition of [
       except,
       { any: [guard, except] },
@@ -603,6 +603,18 @@ describe('entitlements: `from`, `where: false`, negation, superadmin owners, set
       { all: [where] },
       { all: [{ ...guard, field: 'id' }, except] },
       { all: [guard, { ...except, field: 'space.provider' }] },
+      {
+        all: [
+          { ...guard, field: 'space.name' },
+          { ...except, field: 'space.name' },
+        ],
+      },
+      {
+        all: [
+          { ...guard, field: 'actor:User.id' },
+          { ...except, field: 'actor:User.id' },
+        ],
+      },
       { all: [guard, except, { field: 'extra', operator: Operator.equals, value: null }] },
       { all: [guard, except, { field: 'extra', operator: Operator.notExists }] },
       ...[
@@ -616,8 +628,10 @@ describe('entitlements: `from`, `where: false`, negation, superadmin owners, set
         { field: 'provider', operator: Operator.notEquals, path: 'id' },
         { field: 'provider', operator: Operator.notEquals, bind: 'value' },
       ].map((leaf) => ({ all: [guard, leaf] })),
-    ])
+    ]) {
       expect(problem(condition)).not.toBeNull();
+      expect(validateActionRule({ rule: condition }).ok).toBe(false);
+    }
   });
 
   test('a custom entitlement needs the same guard and a field with a matching literal type', () => {

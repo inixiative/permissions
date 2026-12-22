@@ -1,7 +1,8 @@
-## 1.5.0 — exclusions in entitlement `where`
+## 1.5.0 — guarded exclusions in permission rules and entitlements
 
-- An anchored entitlement can exclude literal values with `notEquals` or `notIn` beside `exists` on the same field in the outer `all`. Missing or null values fail the filter. The writer must cover every kind before exclusions, and a delegated copy keeps every held condition.
-- Action rules remain positive. Editors can check the full entry with `entitlementProblem` and its field map with `whyEntitlementWhereLeavesLens`.
+- Schema actions, row `permissionRules`, tenant `additionalRules` and entitlement `where` accept literal `notEquals` and `notIn` beside a plain `exists` on the same mapped scalar field in the outer condition `all`. Missing and null values fail that branch.
+- Keep tenant scope and actor authorization in the application’s rule. Grants remain additive. An exclusion never removes a kind from grant-time proof or replaces an entitlement anchor.
+- Validate actions with `validateActionRule` and a schema context. For entitlements use `entitlementProblem` and `whyEntitlementWhereLeavesLens`.
 
 ## 1.4.0 — settings move to `@inixiative/globals` (Breaking)
 
