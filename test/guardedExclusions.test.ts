@@ -124,12 +124,21 @@ describe('guarded exclusions', () => {
   test('the evidence must be in the same condition and the field must be a local column', () => {
     const schemaMap = map(null);
     const context = { schemaMap, resource };
+    const stamp = { coerceType: 'String' as const };
+    const saved = {
+      all: [
+        { ...labelExists, ...stamp },
+        { ...except, ...stamp },
+      ],
+    };
     expect(validateActionRule(scoped(guarded), context).ok).toBe(true);
+    expect(validateActionRule(scoped(saved), context).ok).toBe(true);
     for (const rule of [
       { all: [{ rule: labelExists }, { rule: except }] },
       { rule: { any: [labelExists, except] } },
       { rule: { all: [labelExists, { any: [except, true] }] } },
       { rule: { all: [labelExists, { ...except, value: 1 }] } },
+      { rule: { all: [labelExists, { ...except, value: 1, ...stamp }] } },
       ...['actor:User.id', 'organization.id', 'organization', 'missing'].map((field) => ({
         rule: {
           all: [

@@ -886,8 +886,8 @@ where `read` delegates up to `manage`. One applies when all three hold:
   nonempty list of those literals. Each exclusion needs a plain `exists` on the exact same
   local column in that `all`. A single guard covers multiple exclusions on its field. Missing
   and null values fail. Nested exclusions, field comparisons in exclusions, extra operator
-  options and other negative operators are refused. `where: false` always fails. Setup refuses
-  `where: null`.
+  options (except the `coerceType` an editor stamps) and other negative operators are refused.
+  `where: false` always fails. Setup refuses `where: null`.
   Validate the shape with `entitlementProblem(entry)`. At grant and read time the lens also
   checks that the literal fits a single mapped String, Boolean, Int, Float or enum field.
   These types compare directly to JSON primitives. For example, Decimal columns can have
@@ -1326,7 +1326,7 @@ import {
   type Row,
   type SchemaMap,
 } from '@inixiative/permissions';
-import { lowerFirst } from 'lodash-es';
+import { lowerFirst } from 'es-toolkit';
 // written by `bunx field-map generate` after `prisma generate`
 import { prismaMap } from './generated/prismaMap.gen';
 

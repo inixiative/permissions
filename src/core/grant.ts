@@ -1,4 +1,4 @@
-import { isEqual } from 'lodash-es';
+import { isEqualValue } from '@inixiative/json-rules';
 import { actionsEntryHolds } from './actionsEntryHolds';
 import { assertAdditionalRulesSource } from './additionalRules';
 import { booleanAlgebra } from './algebra';
@@ -29,7 +29,7 @@ const narrows = (held: Entitlement, entry: EntitlementEntry) => {
   const granted = conjuncts(entry.where);
   return (
     sameAnchor(held.anchor, entry.anchor) &&
-    conjuncts(held.where).every((condition) => granted.some((g) => isEqual(condition, g)))
+    conjuncts(held.where).every((condition) => granted.some((g) => isEqualValue(condition, g)))
   );
 };
 

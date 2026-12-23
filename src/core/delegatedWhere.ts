@@ -1,5 +1,5 @@
 import type { Condition } from '@inixiative/json-rules';
-import { isEqual } from 'lodash-es';
+import { isEqualValue } from '@inixiative/json-rules';
 import { conjuncts } from './whereConjuncts';
 
 /**
@@ -12,7 +12,7 @@ export const delegatedWhere = (
   ...added: (Condition | null | undefined)[]
 ): Condition | undefined => {
   const parts = [...added.flatMap((where) => conjuncts(where)), ...conjuncts(held)].filter(
-    (part, index, all) => all.findIndex((other) => isEqual(other, part)) === index,
+    (part, index, all) => all.findIndex((other) => isEqualValue(other, part)) === index,
   ) as Condition[];
   if (parts.length === 0) return undefined;
   if (parts.length === 1) return parts[0];

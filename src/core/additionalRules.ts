@@ -1,5 +1,5 @@
 import { own } from '@inixiative/field-map';
-import { isPlainObject } from 'lodash-es';
+import { isPlainObject } from 'es-toolkit';
 import type { ResolvedSchemaMap } from './schemaMap';
 import type { ActionRule, AdditionalRules } from './types';
 import { validateActionRule } from './validateActionRule';

@@ -12,6 +12,7 @@ import {
   validateRuleInLens,
   walkLensPath,
 } from '@inixiative/json-rules';
+import { omit } from 'es-toolkit';
 import { answerOnce, freezeThenJudgeOnce } from './freezeThenJudgeOnce';
 import { validatePermissionCondition } from './permissionRuleOptions';
 import {
@@ -413,7 +414,7 @@ export const issuesForReadsOutsideLens = (
         field.kind === 'enum' ||
         (field.kind === 'scalar' && ['String', 'Int', 'Float', 'Boolean'].includes(field.type))
       ) ||
-      !validateRuleInLens(part, at.lens).ok
+      !validateRuleInLens(omit(part, ['coerceType']) as Condition, at.lens).ok
     )
       return [
         {

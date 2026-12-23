@@ -1,6 +1,6 @@
 import { hasColumn } from '@inixiative/field-map';
 import { type Condition, check as checkRule } from '@inixiative/json-rules';
-import { omit } from 'lodash-es';
+import { omit } from 'es-toolkit';
 import { rowsAlongAnchorPath } from './anchorPath';
 import { entitlementProblem } from './entitlementProblem';
 import { withExactStrings } from './exactStrings';
@@ -195,6 +195,6 @@ export const pseudoRecordsOfEntitlement = <R extends string>(
     entry.anchor.resource as R,
     anchor,
     entry.where,
-  ).map((record) => omit({ ...required, ...record }, idField()));
+  ).map((record) => omit({ ...required, ...record }, [idField()]));
   return records.length ? records : null;
 };

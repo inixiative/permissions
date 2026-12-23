@@ -2,7 +2,7 @@ import { type Condition, Operator } from '@inixiative/json-rules';
 
 const exactKeys = new Set(['field', 'operator', 'value']);
 
-export type Leaf = { field: string; operator: string; value: unknown };
+export type Leaf = { field: string; operator: string; value: unknown; coerceType?: unknown };
 
 const isLiteralLeaf = (rule: unknown): rule is Leaf =>
   typeof rule === 'object' &&
@@ -12,8 +12,10 @@ const isLiteralLeaf = (rule: unknown): rule is Leaf =>
   'value' in rule &&
   Object.keys(rule).every((key) => exactKeys.has(key));
 
-export const isExclusion = (rule: unknown): rule is Leaf & Condition =>
-  isLiteralLeaf(rule) && (rule.operator === Operator.notEquals || rule.operator === Operator.notIn);
+export const isExclusion = (rule: unknown): rule is Leaf =>
+  typeof rule === 'object' &&
+  rule !== null &&
+  ((rule as Leaf).operator === Operator.notEquals || (rule as Leaf).operator === Operator.notIn);
 
 /** A `where`'s conjuncts: the members of its one top-level `all`, or the condition alone. */
 export const conjuncts = (where: unknown): unknown[] => {

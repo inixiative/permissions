@@ -1,6 +1,6 @@
 {
   "name": "@inixiative/permissions",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "description": "RBAC, ABAC and ReBAC in one check over your own records, with entitlements and delegates; the app passes one schema map: its @inixiative/field-map maps, the supplied maps, bridges, polymorphism and rules",
   "main": "./dist/index.cjs",
   "module": "./dist/index.js",
@@ -47,11 +47,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.2",
-    "@inixiative/config": "^0.5.309",
+    "@inixiative/config": "^0.5.313",
     "@inixiative/globals": "^0.1.0",
-    "@inixiative/json-rules": "^4.15.1",
+    "@inixiative/json-rules": "^4.15.5",
     "@types/bun": "1.4.4",
-    "@types/lodash-es": "^4.17.12",
     "lefthook": "2.1.9",
     "permix": "^3.6.0",
     "tsup": "8.5.1",
@@ -59,7 +58,7 @@
   },
   "peerDependencies": {
     "@inixiative/globals": "^0.1.0",
-    "@inixiative/json-rules": "^4.14.0",
+    "@inixiative/json-rules": "^4.15.5",
     "typescript": ">=6.0.0"
   },
   "peerDependenciesMeta": {
@@ -69,7 +68,7 @@
   },
   "dependencies": {
     "@inixiative/field-map": "^0.3.0",
-    "lodash-es": "^4.17.21"
+    "es-toolkit": "^1.54.0"
   },
   "exports": {
     ".": {
