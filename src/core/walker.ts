@@ -21,7 +21,7 @@ import { schemaIssuesRefusedOnFirstUse, schemaRuleIssues } from './validateSchem
 
 const refuse = (what: string) => {
   throw new Error(
-    `${what} is not a well-formed positive rule: a rule names what the record carries, so negations, and null checks without an exists on their row's key, are refused on every check (run validateSchemaMap)`,
+    `${what} is not a well-formed positive rule or guarded exclusion. Pair notEquals and notIn with exists on the same field and null checks with exists on the row key (run validateSchemaMap)`,
   );
 };
 
@@ -29,7 +29,7 @@ const outsideLens = ({ path, message }: { path: string; message: string }) => {
   throw new Error(`\`${path}\`: ${message} (run validateSchemaMap)`);
 };
 
-// why: a negated rule, or a read outside the lens, answers on what nothing loaded; the rules and bridges are frozen so the answer holds, the field maps are the app's and are not
+// why: an unguarded negation, or a read outside the lens, answers on what nothing loaded; the rules and bridges are frozen so the answer holds, the field maps are the app's and are not
 const assertMap = (schemaMap: ResolvedSchemaMap) =>
   freezeThenJudgeOnce(schemaMap.permissions, schemaMap, () => {
     const { declaredBridges } = schemaMap;
@@ -38,8 +38,8 @@ const assertMap = (schemaMap: ResolvedSchemaMap) =>
     if (nameProblem) throw new Error(nameProblem);
     const [bridge] = problemsOfBridges(schemaMap);
     if (bridge) throw new Error(`${bridge} (run validateSchemaMap)`);
-    const [negated] = schemaRuleIssues(schemaMap);
-    if (negated) refuse(`\`${negated.path}\``);
+    const [invalid] = schemaRuleIssues(schemaMap);
+    if (invalid) refuse(`\`${invalid.path}\``);
     const [outside] = schemaIssuesRefusedOnFirstUse(schemaMap);
     if (outside) outsideLens(outside);
     return true;

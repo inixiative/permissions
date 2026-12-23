@@ -80,6 +80,41 @@ describe('the copy rule reads what delegatedWhere builds as narrowing the held w
     expect(await grants(slack, underS1(general))).toBe(false);
   });
 
+  test('a delegated exclusion keeps the entire held list and its field evidence', async () => {
+    const exists = { field: 'provider', operator: Operator.exists };
+    const except = { field: 'provider', operator: Operator.notIn, value: ['slack', 'github'] };
+    const held: Condition = { all: [exists, except] };
+    const extra = { field: 'provider', operator: Operator.notEquals, value: 'gitlab' };
+    const child = underS1(delegatedWhere(held, extra));
+    expect(await grants(held, child)).toBe(true);
+    expect(await grants(held, underS1({ all: [exists, extra] }))).toBe(false);
+    expect(await grants(held, underS1({ all: [exists, { ...except, value: ['slack'] }] }))).toBe(
+      false,
+    );
+    expect(pseudoRecordsOfEntitlement(schemaMap, underS1(except), { id: 's1' })).toBeNull();
+    const holder = await holderOf(held);
+    const reader = createPermissions();
+    await reader.setup(child, { owner: holder });
+    const check = checkWithRules(schemaMap);
+    const read = (fields: Row, id = 's1') =>
+      check(
+        reader,
+        schema,
+        {
+          resource: 'db:integration',
+          record: { id: 'i', spaceId: id, space: { id }, ...fields },
+        },
+        'read',
+      );
+    expect(read({})).toBe(false);
+    expect(read({ provider: null })).toBe(false);
+    for (const provider of ['slack', 'github', 'gitlab']) expect(read({ provider })).toBe(false);
+    expect(read({ provider: 'other' })).toBe(true);
+    expect(read({ provider: 'other' }, 's2')).toBe(false);
+    await reader.setup({ resource: 'db:integration', id: 'i', actions: { read: true } });
+    expect(read({ provider: 'slack' })).toBe(true);
+  });
+
   test('the nested form is not a narrowing: a held all is spread, never nested', async () => {
     expect(await grants(both, underS1({ all: [general, both] }))).toBe(false);
   });

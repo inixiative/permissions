@@ -120,7 +120,7 @@ type ReflectConditionOptions = {
 };
 
 /**
- * Reflect a validated positive `json-rules` condition (`{ rule }` or entitlement `where`) into a
+ * Reflect a validated `json-rules` condition (`{ rule }` or entitlement `where`) into a
  * self-contained condition over the symbolic side: known paths fold to literals or booleans (with
  * symmetric `equals` flipping when a known field compares against a symbolic path), exact-string
  * defaults (`caseInsensitive: false`, `fuzzy: false`) are stamped, and logical groups simplify.
@@ -238,7 +238,7 @@ export const reflectCondition = (
   return mapCondition<undefined>(
     condition,
     {
-      // Positive rules forbid `if`, `array`, and `aggregate`; refuse any unsupported shape fail-closed
+      // Permission rules forbid `if`, `array` and `aggregate`. Refuse any unsupported shape.
       // before descending into child slots.
       below: (node) => {
         const shape = conditionShape(node);

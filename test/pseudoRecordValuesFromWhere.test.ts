@@ -54,6 +54,64 @@ const o2 = { id: 'o2' };
 const s1 = { id: 's1', organizationId: 'o1', organization: o1 };
 
 describe('the values of the where a grant copies onto its pseudo records', () => {
+  test('an exclusion cannot establish the writer’s authority or pin a value', async () => {
+    const entry: EntitlementEntry = {
+      resource: 'db:integration',
+      anchor: { resource: 'db:space', id: 's1', path: 'space' },
+      where: {
+        all: [
+          { field: 'label', operator: Operator.exists },
+          { field: 'label', operator: Operator.notEquals, value: 'Secret' },
+        ],
+      },
+      actions: { label: true },
+    };
+    const records = pseudoRecordsOfEntitlement(flat, entry, s1);
+    expect(records).toHaveLength(1);
+    const writer = createPermissions();
+    await writer.setup({ resource: 'db:space', id: 's1', actions: { read: true } });
+    const canGrant = canGrantWithRules(flat);
+    for (const record of records ?? []) {
+      expect(record).not.toHaveProperty('label');
+      expect(canGrant(writer, schema, entry, record)).toBe(false);
+      await writer.setup({ resource: 'db:integration', actions: { label: true } });
+      expect(canGrant(writer, schema, entry, record)).toBe(true);
+    }
+  });
+
+  test('a grant above a space cannot establish the unknown spaceId by exclusion', () => {
+    const rules: Rules = {
+      permissions: {
+        'db:integration': {
+          actions: {
+            read: {
+              rule: {
+                all: [
+                  { field: 'spaceId', operator: Operator.exists },
+                  { field: 'spaceId', operator: Operator.notEquals, value: 'private' },
+                ],
+              },
+            },
+          },
+        },
+      },
+    };
+    const writer = createPermissions();
+    const canGrant = canGrantWithRules(flat);
+    for (const [anchor, row, expected] of [
+      [{ resource: 'db:organization', path: 'space.organization', id: 'o1' }, o1, false],
+      [{ resource: 'db:space', path: 'space', id: 's1' }, s1, true],
+    ] as const) {
+      const entry = { resource: 'db:integration', actions: { read: true }, anchor };
+      const records = pseudoRecordsOfEntitlement(flat, entry, row);
+      expect(records).toHaveLength(1);
+      for (const record of records ?? []) {
+        expect(record.spaceId).toBe(expected ? 's1' : undefined);
+        expect(canGrant(writer, rules, entry, record)).toBe(expected);
+      }
+    }
+  });
+
   test('pseudoRecordsOfEntitlement is null for an anchor row that is not the entry’s', () => {
     const e: EntitlementEntry = {
       resource: 'db:space',

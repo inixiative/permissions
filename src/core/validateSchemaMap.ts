@@ -78,7 +78,7 @@ const issuesOfEveryActionRule = (
     ),
   );
 
-/** Every action rule of a map that is not well formed and positive, by `resource.action`. */
+/** Every action rule of a map that is malformed or missing a required guard, by `resource.action`. */
 export const schemaRuleIssues = (schemaMap: SchemaMap): ValidationIssue[] =>
   issuesOfEveryActionRule(resolvedSchemaMap(schemaMap), false);
 
@@ -132,7 +132,7 @@ const lensWarnings = (schemaMap: ResolvedSchemaMap): ValidationIssue[] =>
 /**
  * A whole map, for a test or boot. A map whose names are wrong cannot be indexed, so its name and
  * bridge problems are all that is reported. Otherwise: its bridges, every rule well formed,
- * positive and inside the lens, every action defined (`errors`), and every resource whose row
+ * guarded where required and inside the lens, every action defined (`errors`), and every resource whose row
  * hydrates too much (`warnings`). A malformed `@permissions` annotation still throws, from the index.
  */
 export const validateSchemaMap = (

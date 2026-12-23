@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FieldMap, RelationField, ScalarField, ScalarType } from '@inixiative/field-map';
-import type { Condition } from '@inixiative/json-rules';
+import { type Condition, Operator } from '@inixiative/json-rules';
 import {
   type ActionRule,
   type EntitlementEntry,
@@ -10,6 +10,7 @@ import {
   pseudoRecordsOfEntitlement,
   type Row,
   type SchemaMap,
+  validateActionRule,
   validateSchemaMap,
   whyEntitlementWhereLeavesLens,
 } from '../index';
@@ -48,6 +49,52 @@ const column = (type: ScalarType, extra: Extra<ScalarField> = {}): ScalarField =
   isList: false,
   ...extra,
 });
+test('exclusions compare JSON scalar literals to matching single columns', () => {
+  const map: SchemaMap = {
+    permissions: { 'db:Doc': { actions: { read: null } } },
+    fieldMaps: {
+      db: {
+        models: {
+          Doc: {
+            fields: {
+              id: column('String'),
+              sequence: column('Int'),
+              hidden: column('Boolean'),
+              price: column('Decimal'),
+              tags: column('String', { isList: true }),
+              data: column('Json'),
+              state: { kind: 'enum', type: 'State', isList: false },
+            },
+          },
+        },
+        enums: { State: ['open', 'closed'] },
+      },
+    },
+  };
+  const problem = (field: string, value: string | number | boolean) => {
+    const rule = {
+      all: [
+        { field, operator: Operator.exists },
+        { field, operator: Operator.notEquals, value },
+      ],
+    };
+    const why = whyEntitlementWhereLeavesLens(map, 'db:Doc', rule);
+    expect(validateActionRule({ rule }, { schemaMap: map, resource: 'db:Doc' }).ok).toBe(
+      why === null,
+    );
+    return why;
+  };
+  expect(problem('id', 'a')).toBeNull();
+  expect(problem('sequence', 1)).toBeNull();
+  expect(problem('hidden', true)).toBeNull();
+  expect(problem('state', 'closed')).toBeNull();
+  expect(problem('state', 'other')).not.toBeNull();
+  expect(problem('hidden', 'true')).not.toBeNull();
+  expect(problem('price', '1.00')).not.toBeNull();
+  expect(problem('tags', 'x')).not.toBeNull();
+  expect(problem('data', 'x')).not.toBeNull();
+});
+
 const toOne = (type: string, key?: string, extra: Extra<RelationField> = {}): RelationField => ({
   kind: 'object',
   type,

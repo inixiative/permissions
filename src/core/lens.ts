@@ -13,6 +13,7 @@ import {
   walkLensPath,
 } from '@inixiative/json-rules';
 import { answerOnce, freezeThenJudgeOnce } from './freezeThenJudgeOnce';
+import { validatePermissionCondition } from './permissionRuleOptions';
 import {
   followedToOneRelationOrWhyNot,
   followedToOneRelationsOf,
@@ -42,6 +43,7 @@ import {
   suppliedSetAt,
 } from './supplied';
 import type { ActionRule } from './types';
+import { conjuncts, isExclusion } from './whereConjuncts';
 
 /** Chains of at most `depth` relations; a row's lens (one kind per polymorphic model) is reported over `report`, refused over `refuse`. */
 export const relationLensLimits = { depth: 20, report: 1_000, refuse: 10_000 };
@@ -398,6 +400,29 @@ export const issuesForReadsOutsideLens = (
   path: string,
   { supplied }: { supplied: boolean },
 ): ValidationIssue[] => {
+  // why: exclusions need a record column even where positive rules may also read supplied data.
+  // A mismatched literal could admit every row, so it must refuse the read.
+  for (const part of conjuncts(condition)) {
+    if (!isExclusion(part)) continue;
+    const field = fieldOfResource(schemaMap, at.resource, part.field);
+    if (
+      !at.lens ||
+      !field ||
+      field.isList ||
+      !(
+        field.kind === 'enum' ||
+        (field.kind === 'scalar' && ['String', 'Int', 'Float', 'Boolean'].includes(field.type))
+      ) ||
+      !validateRuleInLens(part, at.lens).ok
+    )
+      return [
+        {
+          path,
+          code: 'lens',
+          message: `an exclusion on \`${part.field}\` needs a matching scalar field and literal`,
+        },
+      ];
+  }
   const lens = supplied ? at.rule : at.lens;
   if (!lens) return [];
   return validateRuleInLens(condition, lens).errors.flatMap((issue) => {
@@ -526,14 +551,17 @@ export const isDateTimePathInRuleLens = (
   );
 };
 
-/** Why an entitlement `where` read at `at` leaves the lens, or null. */
+/** Why a where is invalid at this row, including exclusions that do not fit their field. */
 export const whyWhereLeavesLensAtRow = (
   schemaMap: ResolvedSchemaMap,
   at: LensesAtRow,
   where: Condition | undefined,
 ): string | null => {
-  if (typeof where !== 'object' || where === null || !at.lens) return null;
-  return freezeThenJudgeOnce(where, at.lens, () => {
+  if (typeof where !== 'object' || where === null) return null;
+  const lens = at.lens;
+  return freezeThenJudgeOnce(where, lens ?? schemaMap, () => {
+    // why: a custom PermixLike can supply entries without going through setup
+    if (!validatePermissionCondition(where).ok) return 'invalid entitlement `where`';
     const misses = issuesForReadsOutsideLens(schemaMap, at, where, '$', { supplied: false }).filter(
       issueRefusesTheRead,
     );
@@ -543,7 +571,7 @@ export const whyWhereLeavesLensAtRow = (
   });
 };
 
-/** Why an entitlement `where` at `resource` reads outside the lens, or null. Frozen on first use. */
+/** Why an entitlement where is invalid or leaves the resource's lens, or null. Frozen on first use. */
 export const whyEntitlementWhereLeavesLens = (
   schemaMap: SchemaMap,
   resource: string,

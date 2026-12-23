@@ -1,3 +1,9 @@
+## 1.5.0 — guarded exclusions in permission rules and entitlements
+
+- Schema actions, row `permissionRules`, tenant `additionalRules` and entitlement `where` accept literal `notEquals` and `notIn` beside a plain `exists` on the same mapped scalar field in the outer condition `all`. Missing and null values fail that branch.
+- Keep tenant scope and actor authorization in the application’s rule. Grants remain additive. An exclusion never removes a kind from grant-time proof or replaces an entitlement anchor.
+- Validate actions with `validateActionRule` and a schema context. For entitlements use `entitlementProblem` and `whyEntitlementWhereLeavesLens`.
+
 ## 1.4.0 — settings move to `@inixiative/globals` (Breaking)
 
 - **Breaking: `@inixiative/globals` and `@inixiative/json-rules` `^4.14.0` are peer dependencies.** Install both beside permissions. json-rules was a regular dependency, so an app could end up with a second copy.

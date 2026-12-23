@@ -21,13 +21,26 @@ describe('validateActionRule: an action rule, checked like json-rules checks a c
     ).toBe(true);
   });
 
-  it('checks a rule branch with json-rules: positive rules only', () => {
+  it('refuses an unguarded negation in a rule branch', () => {
     expect(ok({ rule: { field: 'role', operator: Operator.equals, value: 'owner' } })).toBe(true);
     expect(ok({ rule: { field: 'role', operator: Operator.equals, value: null } })).toBe(false);
     expect(ok({ rule: true })).toBe(true);
     expect(ok({ rule: { operator: 'not-a-real-operator' } })).toBe(false);
     expect(ok({ rule: { field: 'role', operator: Operator.isEmpty } })).toBe(false);
     expect(ok({ rule: { field: 'type', operator: Operator.notIn, value: ['a'] } })).toBe(false);
+  });
+
+  it('keeps exclusions out of list item predicates, including a nested action group', () => {
+    const rule = {
+      all: [
+        { field: 'name', operator: Operator.exists },
+        { field: 'name', operator: Operator.notEquals, value: 'x' },
+      ],
+    };
+    expect(ok({ rule })).toBe(true);
+    for (const rel of ['items', 'actor:User.devices']) {
+      expect(ok({ rel, arrayOperator: 'any', condition: { any: [{ rule }] } })).toBe(false);
+    }
   });
 
   it('refuses unknown keys and shapes: no actor arm, no self arm', () => {

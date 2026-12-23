@@ -145,6 +145,25 @@ describe('polymorphic steps', () => {
       true,
     );
   });
+  test('an exclusion leaves every kind in the grant check', () => {
+    const entry: EntitlementEntry = {
+      resource: 'db:Integration',
+      anchor: { resource: 'db:Organization', id: 'o1', path: 'organization' },
+      where: {
+        all: [
+          { field: 'ownerModel', operator: Operator.exists },
+          { field: 'ownerModel', operator: Operator.notEquals, value: 'Space' },
+        ],
+      },
+      actions: { manage: true },
+    };
+    expect(
+      pseudoRecordsOfEntitlement(schemaMap, entry, o1)
+        ?.map((row) => row.ownerModel)
+        .sort(),
+    ).toEqual(['Organization', 'Space']);
+  });
+
   test('the root where narrows only the first step’s kinds: a deeper step keeps every kind', async () => {
     const writer = createPermissions();
     await writer.setup(

@@ -42,7 +42,7 @@ The engine checks each grantor's current authority at every link in a delegation
 ## Rules as data
 
 Combine role grants (RBAC), relationships (ReBAC), and conditions on records and actors
-(ABAC) in one schema. For rule-based access control (RuBAC), write conditions as positive
+(ABAC) in one schema. For rule-based access control (RuBAC), write conditions as positive or [guarded](#guarded-exclusions)
 [`@inixiative/json-rules`](https://github.com/inixiative/json-rules) expressions. You can store
 schema rules, role grants, entitlements and row rules as JSON.
 
@@ -186,7 +186,7 @@ Records may also carry a `permissionRules` JSON field (`action → ActionRule`):
 condition, a relation walk or both), so one record can take a rule its model's schema doesn't. `check` merges a row
 rule **additively** (OR) with the schema rule, so per-record overrides can widen but never revoke.
 A non-object `permissionRules` value on a row (such as `null`, a primitive, or an array) is ignored.
-When `permissionRules` is an object, `check` validates each consulted rule before merging it: one that isn't positive, that delegates back to
+When `permissionRules` is an object, `check` validates each consulted rule before merging it: one that lacks a required guard, that delegates back to
 its own action (a cycle), or that reads outside the [relation lens](#what-a-rule-may-read-the-relation-lens),
 makes the check throw: a stored rule that is refused is a fault to fix, not a rule to skip. Validate
 a stored row rule with `validateActionRule(rule, { schemaMap, resource, action, rowRules })` before
@@ -687,8 +687,8 @@ What the check does with a supplied row:
   actor:User.id]`. A comparison with a literal needs none (`ruleFieldEqualsValue`).
 - **Typed.** A model a supplied map lacks, a read off the end of its relations and bridges, a model
   reached twice on one chain and an enum value outside its enum are refused.
-- **Stored rules too.** A row's `permissionRules` or an `additionalRules` entry that is not
-  positive, loops or reads outside the lens throws, as the schema's would.
+- **Stored rules too.** A row's `permissionRules` or an `additionalRules` entry that lacks a required guard,
+  loops or reads outside the lens throws, as the schema's would.
 
 ## A null check: the row is there, and the column is empty
 
@@ -880,11 +880,19 @@ where `read` delegates up to `manage`. One applies when all three hold:
   sent.
 - **`where` holds.** The `where` is plain json-rules over the record at that node, `field` and `path` both
   starting there and free to climb hydrated parents (`space.organizationId`). Whatever referred to
-  the holder (its own id, its user) is written in as a literal when the grant is made. A `where`
-  is positive (json-rules `validateRule(where, permissionRuleOptions())`): no negation, `isEmpty`,
-  `notExists`, `if`/`then`/`else`, array or aggregate rule, so it never passes on what is not
-  loaded; "no value" is `equals null` beside an `exists` on the row's key (below). `where: false` is a `where` that fails, not its absence;
-  `where: null` is refused at setup.
+  the holder (its own id, its user) is written in as a literal when the grant is made.
+  Positive conditions support `equals null` beside `exists` on the row key. A plain outer `all`
+  can also contain `notEquals` with one string, finite number or boolean, or `notIn` with a
+  nonempty list of those literals. Each exclusion needs a plain `exists` on the exact same
+  local column in that `all`. A single guard covers multiple exclusions on its field. Missing
+  and null values fail. Nested exclusions, field comparisons in exclusions, extra operator
+  options and other negative operators are refused. `where: false` always fails. Setup refuses
+  `where: null`.
+  Validate the shape with `entitlementProblem(entry)`. At grant and read time the lens also
+  checks that the literal fits a single mapped String, Boolean, Int, Float or enum field.
+  These types compare directly to JSON primitives. For example, Decimal columns can have
+  multiple string representations of the same number. Supply records of the declared types. Exclusions admit new values, so use `in` for a closed
+  set of allowed states. A separate grant can still admit the record.
 - **The grantor is still in control.** The owner's permissions, walked from this very record through
   the normal schema, allow the action being asked, not the one held: a `manage` entitlement
   whose grantor is down to `read` still answers `read`, and every owner up a chain is asked the
@@ -896,8 +904,8 @@ where `read` delegates up to `manage`. One applies when all three hold:
 
 `setup` refuses an entitlement without an `owner`, a `where` without a `anchor`, an `anchor` on
 another resource without a `path` or on its own resource with one, an `id` beside a
-`anchor` (a single row is `where: { field: 'id', … }`), a non-boolean action, `where: null`, a
-malformed or non-positive rule, or a `grantsBelow` that is not `true` or sits beside a `where`, before touching any state; `entitlementProblem(entry)` names the
+`anchor` (a single row is `where: { field: 'id', … }`), a non-boolean action, `where: null`, an
+invalid `where`, or a `grantsBelow` that is not `true` or sits beside a `where`, before touching any state; `entitlementProblem(entry)` names the
 problem (or returns `null`), so stored entries can be filtered before they are installed. An entitlement the holder already holds from the same owner (identical, or the same with fewer actions) is a no-op; two alike but for their `ref` or their `grantsBelow` are two rows; `coversEntitlement(held, entry)` and `withoutRedundantEntitlements(entries)` apply the same rule to a list before it is stored. `replace: true` clears entitlements with the table. `getJSON`
 carries grants only. Tenancy is as live as the owner's grants are id-keyed: an owner's permissions with a
 resource-wide grant, or the superadmin flag, short-circuits before any walk.
@@ -933,15 +941,40 @@ delegatedWhere(slack, general); // { all: [general, slack] }
 delegatedWhere({ all: [slack, team] }, general); // { all: [general, slack, team] }
 ```
 
-**No negative rules.** A check throws when any rule of the schema, or a rule passed to it, is one
-`validateActionRule` refuses, negated ones (`notEquals`, `notIn`, …) included; the schema is judged
-whole on first use, so it throws for every caller, a superadmin too. The same first use refuses
-a schema that reads outside the [relation lens](#what-a-rule-may-read-the-relation-lens), and
-freezes it. A record's own `permissionRules` are validated the same way and throw on violation (a
-non-object `permissionRules` field on a row is ignored). A negated rule passes on a field the record lacks, so in
-the grant walk, where every field the pseudo record lacks is unknown, it granted what the writer
-cannot do. Run `validateSchemaMap` and write rules positively (`role in ['member', 'guest']`, not
-`role notIn ['owner', 'admin']`).
+#### Guarded exclusions
+
+A schema action, a row’s `permissionRules` and an `additionalRules` entry can use the same
+guarded exclusions as an entitlement’s `where`. Here the application fixes the organization
+and requires the actor to read it. Only the last condition comes from the tenant.
+
+```ts
+const read = {
+  all: [
+    { rule: { field: 'organization.id', operator: 'equals', value: 'A' } },
+    { rel: 'organization', action: 'read' },
+    { rule: { all: [
+      { field: 'label', operator: 'exists' },
+      { field: 'label', operator: 'notIn', value: ['payroll', 'legal'] },
+    ] } },
+  ],
+}
+```
+
+A reader of both A and B still fails this branch on B’s records. A missing or null label
+fails even on A’s records. `exists` alone establishes neither tenant ownership nor who can
+read the row. Applications must supply those checks from trusted data. Keep them outside
+tenant-controlled alternatives. Each rule adds an independent way to grant access, so a
+different grant can still admit payroll.
+
+Put each literal exclusion and its plain `exists` together in the outer `all` of **one**
+JSON condition. A guard in another action branch does not count. Only a mapped local
+String, Boolean, Int, Float or enum column with matching literals qualifies. Actor fields,
+relation paths, list items, field comparisons, nested exclusions and other negations are
+refused. Prefer `in` when new values should be private by default.
+
+Run `validateSchemaMap` before use. The first check validates the whole schema even for
+a superadmin. Checks also validate consulted row and additional rules. A malformed rule
+throws. A non-object `permissionRules` field on a row is ignored.
 
 `pseudoRecordsOfEntitlement` first refuses a malformed entry (null), by the rules `setup` applies
 at install, so validity and the grant are one check before saving. It then builds the pseudo
@@ -957,7 +990,7 @@ What a pseudo record holds:
 - **One record per polymorphic kind.** A polymorphic step gives one record for each kind whose
   foreign keys the step uses, each with its owner row built from the rows above the anchor, along
   every relation that leads there.
-- **Only the kinds the `where` allows.** The `where`'s root leaves (the `where` itself, or each
+- **Only positive conditions can remove kinds.** Exclusions never reduce the set the writer must cover. The `where`'s positive root leaves (the `where` itself, or each
   leaf of its top `all`; nothing nested) on the first step's kind field with a literal `value` are
   checked on each record's kind, and a kind a leaf fails is dropped (`ownerModel in [Organization,
   Space]` keeps those two). No other leaf drops a record: dropping one loosens the grant, so only
@@ -1033,8 +1066,8 @@ missing list or pseudo field. Annotations on models that are not resources are n
    whose authority reads a field the `where` leaves open is refused. A rule that needs an actor (`actor:User.id exists`, an id compared to `actor:User.id`) never passes: who the writer is is not
    authority that can be handed on. A null check never passes either: a stand-in carries the keys
    on its path, never its own `id`, so a writer whose authority rests on an empty column grants it
-   on the one record it anchors at, not over many. Rules are positive (`validateActionRule` refuses the rest),
-   which is what makes a pass on the pseudo record hold for every record the `where` admits.
+   on the one record it anchors at, not over many. An exclusion cannot supply its own evidence. The stand-in must already carry
+   the compared value, for example from a literal equality in the proposed grant.
 2. **One held entitlement.** Failing that, the entry is one entitlement the writer holds, passed on
    whole: the same `resource` and anchor (resource, id, path); each granted action one it holds or
    reaches by pure resource delegation (a bare action name, alone or an arm of a top-level `any`: holding
@@ -1381,7 +1414,7 @@ and declare in the map any computed value a rule reads.
 
 - `validateActionRule(rule, context?)` checks a serialized `ActionRule` (tenant/row overrides)
   the way json-rules `validateRule` checks a condition, and returns the same `{ ok, errors }`: the
-  shape, and every `{ rule }` a positive json-rules condition. Given where the rule sits,
+  shape and the required guards in every `{ rule }` condition. Given where the rule sits,
   `{ schemaMap, resource, action?, rowRules?, additionalRules? }`, it reports everything a check refuses
   in one call: also every read outside the lens at `resource`, and, given `action`, a rule that
   delegates back to its own action through the map's rules, the record's other rules or the
@@ -1412,15 +1445,16 @@ and declare in the map any computed value a rule reads.
   walk every action declared on `resource` (reads the static schema map only, not runtime
   `additionalRules` or per-row `permissionRules`).
 - `schemaRuleIssues(schemaMap)` returns the issues of every rule in `schemaMap.permissions` that is not well
-  formed and positive, without the field maps or the cycle check. It is the test a check runs on
-  a map's first use before it throws for a negated rule.
+  formed or lacks a required guard. Field maps and cycles are checked separately.
 - `orActionRules(...rules)` ORs `ActionRule` values together, dropping absent/deny arms, absorbing
   `true`, and flattening plain nested `any` groups (`null` when empty).
 - `ruleFieldEqualsValue(field, value)` builds a positive literal equality leaf (`{ rule: { field,
   operator: 'equals', value } }`), paired with `ruleFieldEqualsPath(field, path)`.
-- `permissionRuleOptions()` returns the `json-rules` `validateRule` options this package enforces on
-  every `{ rule }` and entitlement `where` (positive rules plus `equals null` paired with `exists`
-  on `permissions.idField`), so UI editors offer only what `check` accepts.
+- `permissionRuleOptions()` returns the `json-rules` base validation options for positive conditions,
+  including `equals null` paired with `exists` on `permissions.idField`. Use `validateActionRule` with context
+  to include guarded exclusions in actions. Entitlement editors use
+  `entitlementProblem(entry)` and `whyEntitlementWhereLeavesLens(schemaMap, entry.resource, entry.where)`
+  to check the full `where` including exclusions.
 - `suppliedMapNamesOf(schemaMap)` returns the names of a schema map's supplied maps (those a
   supplied bridge ends in, plus maps joined from them), for editors that list only record maps as
   resources.

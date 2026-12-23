@@ -747,6 +747,18 @@ describe('makeRebacAdmittedActors', () => {
     };
     const holderChain = await setupPermix(liveContactEntry, { owner: holderLive });
 
+    const exceptVisibility = (value: string): EntitlementEntry => ({
+      ...liveContactEntry,
+      where: {
+        all: [
+          { field: 'visibility', operator: Operator.exists },
+          { field: 'visibility', operator: Operator.notEquals, value },
+        ],
+      },
+    });
+    const included = exceptVisibility('public');
+    const excluded = exceptVisibility('private');
+
     // 3. Dead granter
     const holderDead = await setupPermix(liveSpaceEntry, { owner: deadOwner });
 
@@ -786,6 +798,18 @@ describe('makeRebacAdmittedActors', () => {
       expected: boolean;
     }[] = [
       { name: 'holderLive', permix: holderLive, entries: [liveSpaceEntry], expected: true },
+      {
+        name: 'included',
+        permix: await setupPermix(included, { owner: holderLive }),
+        entries: [included],
+        expected: true,
+      },
+      {
+        name: 'excluded',
+        permix: await setupPermix(excluded, { owner: holderLive }),
+        entries: [excluded],
+        expected: false,
+      },
       { name: 'holderChain', permix: holderChain, entries: [liveContactEntry], expected: true },
       { name: 'holderDead', permix: holderDead, entries: [liveSpaceEntry], expected: false },
       {
@@ -1302,6 +1326,51 @@ describe('makeRebacAdmittedActors', () => {
     }
     expect(caught).toBeInstanceOf(ReflectionRefusal);
     expect((caught as ReflectionRefusal).code).toBe('cycle');
+  });
+
+  test('actor reflection preserves the organization and the reader check around an exclusion', () => {
+    const empty = createPermissions();
+    const additionalRules = {
+      'db:Contact': {
+        read: {
+          all: [
+            { rule: { field: 'organization.id', operator: Operator.equals, value: 'a' } },
+            { rule: { field: 'actor:User.id', operator: Operator.equals, value: 'reader' } },
+            {
+              rule: {
+                all: [
+                  { field: 'visibility', operator: Operator.exists },
+                  { field: 'visibility', operator: Operator.notEquals, value: 'private' },
+                ],
+              },
+            },
+          ],
+        },
+      },
+    };
+    for (const [organizationId, visibility, allowed] of [
+      ['a', 'open', true],
+      ['b', 'open', false],
+      ['a', 'private', false],
+      ['a', null, false],
+      ['a', undefined, false],
+    ] as const) {
+      const record = {
+        id: 'c',
+        ownerModel: 'Organization',
+        organizationId,
+        organization: { id: organizationId },
+        visibility,
+      };
+      const subject: Subject<Resource> = { resource: 'db:Contact', record, additionalRules };
+      const { requirement } = admittedActors(subject, 'read');
+      for (const id of ['reader', 'other']) {
+        const bridgeData = { 'actor:User': [{ id }] };
+        const expected = allowed && id === 'reader';
+        expect(check(empty, { ...subject, bridgeData }, 'read')).toBe(expected);
+        expect(evalRequirement(requirement, empty, bridgeData)).toBe(expected);
+      }
+    }
   });
 
   test('per-row permissionRules, factory + per-call additionalRules, and no cross-call leakage', () => {

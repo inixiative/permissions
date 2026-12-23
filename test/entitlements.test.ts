@@ -4,10 +4,13 @@ import {
   type Anchor,
   createPermissions,
   type EntitlementEntry,
+  entitlementProblem,
   type PermissionEntry,
   type Permix,
   type PermixLike,
   type Row,
+  validateActionRule,
+  whyEntitlementWhereLeavesLens,
 } from '../index';
 import { actorData, checkWithRules, mapOf, type Rules } from './schemaMaps';
 
@@ -583,7 +586,95 @@ describe('entitlements: `from`, `where: false`, negation, superadmin owners, set
     expect(manage(holder, 'db:space', s1)).toBe(false);
   });
 
-  test('a negated `where` is refused: it would pass on an unloaded path', async () => {
+  test('only a plain exclusion with its own top-level exists can narrow an entitlement', () => {
+    const guard = { field: 'provider', operator: Operator.exists };
+    const except = { field: 'provider', operator: Operator.notEquals, value: 'slack' };
+    const list = { ...except, operator: Operator.notIn, value: ['slack', 'github'] };
+    const where = { all: [guard, except] };
+    const problem = (condition: Condition) =>
+      entitlementProblem({ ...integrationsOfS1, where: condition });
+    expect(problem(where)).toBeNull();
+    expect(validateActionRule({ rule: where }).ok).toBe(true);
+    for (const condition of [
+      except,
+      { any: [guard, except] },
+      { all: [{ any: [guard, true] }, except] },
+      { all: [guard, { any: [except, true] }] },
+      { all: [where] },
+      { all: [{ ...guard, field: 'id' }, except] },
+      { all: [guard, { ...except, field: 'space.provider' }] },
+      {
+        all: [
+          { ...guard, field: 'space.name' },
+          { ...except, field: 'space.name' },
+        ],
+      },
+      {
+        all: [
+          { ...guard, field: 'actor:User.id' },
+          { ...except, field: 'actor:User.id' },
+        ],
+      },
+      { all: [guard, except, { field: 'extra', operator: Operator.equals, value: null }] },
+      { all: [guard, except, { field: 'extra', operator: Operator.notExists }] },
+      ...[
+        { ...except, value: null },
+        { ...except, value: ['x'] },
+        { ...except, value: { value: 'x' } },
+        { ...except, caseInsensitive: true },
+        { ...list, value: [] },
+        { ...list, value: ['x', null] },
+        { ...list, value: [['x']] },
+        { field: 'provider', operator: Operator.notEquals, path: 'id' },
+        { field: 'provider', operator: Operator.notEquals, bind: 'value' },
+      ].map((leaf) => ({ all: [guard, leaf] })),
+    ]) {
+      expect(problem(condition)).not.toBeNull();
+      expect(validateActionRule({ rule: condition }).ok).toBe(false);
+    }
+  });
+
+  test('a custom entitlement needs the same guard and a field with a matching literal type', () => {
+    const unmapped = { permissions: {}, fieldMaps: {} };
+    const mapped = mapOf(relations, { 'db:integration': ['provider'] });
+    const except = { field: 'provider', operator: Operator.notEquals, value: 'slack' };
+    const guard = { field: 'provider', operator: Operator.exists };
+    const guarded = { all: [guard, except] };
+    for (const map of [mapped, unmapped]) {
+      expect(
+        whyEntitlementWhereLeavesLens(map, 'db:integration', { any: [except] }),
+      ).not.toBeNull();
+    }
+    expect(whyEntitlementWhereLeavesLens(unmapped, 'db:integration', guarded)).not.toBeNull();
+    expect(whyEntitlementWhereLeavesLens(mapped, 'db:integration', guarded)).toBeNull();
+    expect(
+      whyEntitlementWhereLeavesLens(mapped, 'db:integration', {
+        all: [guard, { field: 'provider', operator: Operator.notIn, value: ['slack', 1] }],
+      }),
+    ).not.toBeNull();
+  });
+
+  test('an incompatible exclusion literal cannot open a mapped field', async () => {
+    const holder = createPermissions();
+    await entitle(
+      holder,
+      [
+        {
+          ...integrationsOfS1,
+          where: {
+            all: [
+              { field: 'provider', operator: Operator.exists },
+              { field: 'provider', operator: Operator.notEquals, value: 1 },
+            ],
+          },
+        },
+      ],
+      await o1Table(),
+    );
+    expect(manage(holder, 'db:integration', integration('i1', s1, '1'))).toBe(false);
+  });
+
+  test('an unguarded exclusion is refused: it would pass on an unloaded path', async () => {
     const holder = createPermissions();
     await expect(
       entitle(

@@ -1,5 +1,4 @@
-import { validateRule } from '@inixiative/json-rules';
-import { permissionRuleOptions } from './permissionRuleOptions';
+import { validatePermissionCondition } from './permissionRuleOptions';
 import type { EntitlementEntry } from './permix';
 import type { Anchor } from './types';
 
@@ -37,7 +36,7 @@ export const entitlementProblem = (entry: EntitlementEntry): string | null => {
   if (entry.where === null)
     return '`where: null` is not a rule: omit `where` for none, or write the rule';
   if (entry.where !== undefined) {
-    const result = validateRule(entry.where, permissionRuleOptions());
+    const result = validatePermissionCondition(entry.where);
     if (!result.ok)
       return `invalid entitlement \`where\`: ${result.errors.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`;
   }
