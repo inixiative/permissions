@@ -12,15 +12,10 @@ const isLiteralLeaf = (rule: unknown): rule is Leaf =>
   'value' in rule &&
   Object.keys(rule).every((key) => exactKeys.has(key));
 
-/** A literal exclusion, without the `coerceType` an editor stamps on what it saves; else null. */
-export const exclusionOf = (rule: unknown): (Leaf & Condition) | null => {
-  if (typeof rule !== 'object' || rule === null) return null;
-  const { coerceType: _stamp, ...leaf } = rule as Leaf & { coerceType?: unknown };
-  return isLiteralLeaf(leaf) &&
-    (leaf.operator === Operator.notEquals || leaf.operator === Operator.notIn)
-    ? (leaf as Leaf & Condition)
-    : null;
-};
+export const isExclusion = (rule: unknown): rule is Leaf =>
+  typeof rule === 'object' &&
+  rule !== null &&
+  ((rule as Leaf).operator === Operator.notEquals || (rule as Leaf).operator === Operator.notIn);
 
 /** A `where`'s conjuncts: the members of its one top-level `all`, or the condition alone. */
 export const conjuncts = (where: unknown): unknown[] => {
