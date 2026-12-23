@@ -1,4 +1,4 @@
-import { isPlainObject } from 'lodash-es';
+import { isPlainObject } from 'es-toolkit';
 import type { ActionRule } from './types';
 
 const isPlainAnyGroup = (rule: ActionRule): rule is { any: ActionRule[] } =>

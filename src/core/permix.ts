@@ -1,6 +1,5 @@
 import { own, separatedKey } from '@inixiative/field-map';
 import type { Condition } from '@inixiative/json-rules';
-import { castArray } from 'lodash-es';
 import { createPermix } from 'permix';
 import { entitlementProblem } from './entitlementProblem';
 import { originOf, permixId } from './identity';
@@ -182,7 +181,7 @@ export const createPermissions = <Action extends string = string>(): Permix<Acti
       return hasGrant(resource);
     },
     setup: async (perms, options) => {
-      const entries = castArray(perms);
+      const entries = Array.isArray(perms) ? perms : [perms];
       for (const entry of entries) validate(entry, options?.owner);
       if (options?.replace) {
         accumulated = {};

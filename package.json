@@ -49,9 +49,8 @@
     "@biomejs/biome": "2.5.2",
     "@inixiative/config": "^0.5.309",
     "@inixiative/globals": "^0.1.0",
-    "@inixiative/json-rules": "^4.15.4",
+    "@inixiative/json-rules": "^4.15.5",
     "@types/bun": "1.4.4",
-    "@types/lodash-es": "^4.17.12",
     "lefthook": "2.1.9",
     "permix": "^3.6.0",
     "tsup": "8.5.1",
@@ -59,7 +58,7 @@
   },
   "peerDependencies": {
     "@inixiative/globals": "^0.1.0",
-    "@inixiative/json-rules": "^4.15.4",
+    "@inixiative/json-rules": "^4.15.5",
     "typescript": ">=6.0.0"
   },
   "peerDependenciesMeta": {
@@ -69,7 +68,7 @@
   },
   "dependencies": {
     "@inixiative/field-map": "^0.3.0",
-    "lodash-es": "^4.17.21"
+    "es-toolkit": "^1.54.0"
   },
   "exports": {
     ".": {

@@ -4,7 +4,7 @@ import {
   type ValidationResult,
   validateRule,
 } from '@inixiative/json-rules';
-import { isPlainObject } from 'lodash-es';
+import { isPlainObject } from 'es-toolkit';
 import {
   issuesOfDelegationBackToOwnAction,
   type PlaceOfActionRule,

@@ -1,5 +1,5 @@
 import { separatedKey } from '@inixiative/field-map';
-import { isPlainObject } from 'lodash-es';
+import { isPlainObject } from 'es-toolkit';
 import { answerOnce } from './freezeThenJudgeOnce';
 import type { SchemaMap } from './schemaMap';
 

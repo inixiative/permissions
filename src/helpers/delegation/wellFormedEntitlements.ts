@@ -1,4 +1,4 @@
-import { isPlainObject } from 'lodash-es';
+import { isPlainObject } from 'es-toolkit';
 import { entitlementProblem } from '../../core/entitlementProblem';
 import type { EntitlementEntry } from '../../core/permix';
 import { withoutRedundantEntitlements } from '../../core/redundantEntitlements';

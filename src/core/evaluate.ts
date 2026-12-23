@@ -6,7 +6,7 @@ import {
   pathSegments,
   readOwnPath,
 } from '@inixiative/json-rules';
-import { isNil, isPlainObject } from 'lodash-es';
+import { isNil, isPlainObject } from 'es-toolkit';
 import {
   additionalRuleMapsFor,
   assertOrReportStoredActionRule,

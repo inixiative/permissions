@@ -2,7 +2,7 @@ import { type Condition, Operator } from '@inixiative/json-rules';
 
 const exactKeys = new Set(['field', 'operator', 'value']);
 
-export type Leaf = { field: string; operator: string; value: unknown };
+export type Leaf = { field: string; operator: string; value: unknown; coerceType?: unknown };
 
 const isLiteralLeaf = (rule: unknown): rule is Leaf =>
   typeof rule === 'object' &&
