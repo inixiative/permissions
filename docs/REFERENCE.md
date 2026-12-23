@@ -1326,7 +1326,7 @@ import {
   type Row,
   type SchemaMap,
 } from '@inixiative/permissions';
-import { lowerFirst } from 'lodash-es';
+import { lowerFirst } from 'es-toolkit';
 // written by `bunx field-map generate` after `prisma generate`
 import { prismaMap } from './generated/prismaMap.gen';
 

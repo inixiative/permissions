@@ -4,7 +4,7 @@ import {
   parseEndpointKey,
   type SuppliedBridge,
 } from '@inixiative/json-rules';
-import { pickBy } from 'lodash-es';
+import { pickBy } from 'es-toolkit';
 import type { ResolvedSchemaMap, SchemaMap } from './schemaMap';
 
 const resolved = new WeakMap<object, ResolvedSchemaMap>();
@@ -68,8 +68,14 @@ export const resolvedSchemaMap = <R extends string = string>(
   const supplied = suppliedMapNamesOf(declared);
   const bridges = declared.bridges ?? [];
   const made: ResolvedSchemaMap<R> = {
-    fieldMaps: pickBy(declared.fieldMaps, (_, mapName) => !supplied.has(mapName)),
-    suppliedFieldMaps: pickBy(declared.fieldMaps, (_, mapName) => supplied.has(mapName)),
+    fieldMaps: pickBy(declared.fieldMaps, (_, mapName) => !supplied.has(mapName)) as Record<
+      string,
+      (typeof declared.fieldMaps)[string]
+    >,
+    suppliedFieldMaps: pickBy(declared.fieldMaps, (_, mapName) => supplied.has(mapName)) as Record<
+      string,
+      (typeof declared.fieldMaps)[string]
+    >,
     polymorphismRegistries: declared.polymorphismRegistries,
     bridges: bridges.filter((bridge): bridge is JoinedBridge => isJoinedBridge(bridge)),
     suppliedBridges: bridges.filter((bridge): bridge is SuppliedBridge => !isJoinedBridge(bridge)),

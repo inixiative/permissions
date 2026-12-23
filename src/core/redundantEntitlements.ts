@@ -1,5 +1,5 @@
 import { own } from '@inixiative/field-map';
-import { isEqual } from 'lodash-es';
+import { isEqual } from 'es-toolkit';
 import { actionsEntryHolds } from './actionsEntryHolds';
 import type { EntitlementEntry } from './permix';
 

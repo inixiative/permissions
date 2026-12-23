@@ -1,4 +1,4 @@
-import { isEqual } from 'lodash-es';
+import { isEqual } from 'es-toolkit';
 import { actionsEntryHolds } from './actionsEntryHolds';
 import { assertAdditionalRulesSource } from './additionalRules';
 import { booleanAlgebra } from './algebra';

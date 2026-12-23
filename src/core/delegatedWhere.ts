@@ -1,5 +1,5 @@
 import type { Condition } from '@inixiative/json-rules';
-import { isEqual } from 'lodash-es';
+import { isEqual } from 'es-toolkit';
 import { conjuncts } from './whereConjuncts';
 
 /**

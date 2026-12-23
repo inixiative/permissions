@@ -1,4 +1,4 @@
-import { union } from 'lodash-es';
+import { union } from 'es-toolkit';
 import type { PermissionEntry } from '../../core/permix';
 import { resourceDelegationActions } from '../../core/resourceDelegationActions';
 import type { SchemaMap } from '../../core/schemaMap';

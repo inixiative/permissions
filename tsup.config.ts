@@ -6,5 +6,5 @@ export default node({
   treeshake: true,
   // permix is ESM-only (no `require` condition) — bundle it so our CJS build works; it's small and
   // not part of our public type surface. The rest are CJS-safe and commonly shared, so keep external.
-  external: ['@inixiative/json-rules', 'lodash-es'],
+  external: ['@inixiative/json-rules', 'es-toolkit'],
 });

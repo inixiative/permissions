@@ -16,7 +16,7 @@ import {
   readOwnPath,
   ValueShape,
 } from '@inixiative/json-rules';
-import { omit } from 'lodash-es';
+import { omit } from 'es-toolkit';
 import {
   isDateTimePathInRuleLens,
   issueRefusesTheRead,
@@ -143,7 +143,7 @@ export const reflectCondition = (
       if ('bind' in source && source.bind !== undefined) {
         if (source.bindOptional === true) {
           if (role !== 'value') missingShift = true;
-          return { ...omit(source, 'bind', 'bindOptional'), value: null };
+          return { ...omit(source, ['bind', 'bindOptional']), value: null };
         }
         throw new ReflectionRefusal(
           'unsupported_condition',
@@ -156,7 +156,7 @@ export const reflectCondition = (
         if (known(stripped)) {
           const value = readKnown(stripped) ?? null;
           if (value === null && role !== 'value') missingShift = true;
-          return { ...omit(source, 'path'), value };
+          return { ...omit(source, ['path']), value };
         }
         return stripped === source.path ? source : { ...source, path: stripped };
       }
@@ -227,7 +227,7 @@ export const reflectCondition = (
     }
 
     const flipped: ConditionNode = {
-      ...omit(node, 'path'),
+      ...omit(node, ['path']),
       field: symbolicField,
       value: knownValue,
       ...(coerceType !== undefined ? { coerceType } : {}),

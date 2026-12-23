@@ -51,7 +51,6 @@
     "@inixiative/globals": "^0.1.0",
     "@inixiative/json-rules": "^4.15.1",
     "@types/bun": "1.4.4",
-    "@types/lodash-es": "^4.17.12",
     "lefthook": "2.1.9",
     "permix": "^3.6.0",
     "tsup": "8.5.1",
@@ -69,7 +68,7 @@
   },
   "dependencies": {
     "@inixiative/field-map": "^0.3.0",
-    "lodash-es": "^4.17.21"
+    "es-toolkit": "^1.54.0"
   },
   "exports": {
     ".": {
