@@ -47,7 +47,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "2.5.2",
-    "@inixiative/config": "^0.5.305",
+    "@inixiative/config": "^0.5.306",
     "@inixiative/globals": "^0.1.0",
     "@inixiative/json-rules": "^4.15.0",
     "@types/bun": "1.4.4",
