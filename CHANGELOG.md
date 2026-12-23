@@ -1,6 +1,8 @@
 ## 1.5.1 — guarded exclusions are checked by json-rules
 
-- The check for a literal `notEquals` or `notIn` beside its `exists` is json-rules' `positive: 'guardedExclusions'`, so `@inixiative/json-rules` `^4.15.2` is the peer. The rules accepted and refused are the same.
+- The check for a literal `notEquals` or `notIn` beside its `exists` is json-rules' `positive: 'guardedExclusions'`, so `@inixiative/json-rules` `^4.15.3` is the peer. The exclusions accepted and refused are the same.
+- **A rule whose `error` is not text is refused**, and so is a field with an empty name compared with another read. json-rules accepted both before 4.15.3, and each held on every row.
+- **An issue names the condition that caused it** (`$.rule.all[1]`), not the whole rule.
 
 ## 1.5.0 — guarded exclusions in permission rules and entitlements
 
