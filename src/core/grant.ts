@@ -1,10 +1,10 @@
-import { isEqual } from 'es-toolkit';
 import { actionsEntryHolds } from './actionsEntryHolds';
 import { assertAdditionalRulesSource } from './additionalRules';
 import { booleanAlgebra } from './algebra';
 import { rowsAbove } from './anchorPath';
 import { entitlementsForAction } from './entitled';
 import { entitlementProblem } from './entitlementProblem';
+import { isEqualValue } from './equal';
 import { asOwner } from './identity';
 import { whyEntitlementWhereLeavesLens } from './lens';
 import type { EntitlementEntry } from './permix';
@@ -29,7 +29,7 @@ const narrows = (held: Entitlement, entry: EntitlementEntry) => {
   const granted = conjuncts(entry.where);
   return (
     sameAnchor(held.anchor, entry.anchor) &&
-    conjuncts(held.where).every((condition) => granted.some((g) => isEqual(condition, g)))
+    conjuncts(held.where).every((condition) => granted.some((g) => isEqualValue(condition, g)))
   );
 };
 

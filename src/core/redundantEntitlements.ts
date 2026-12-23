@@ -1,14 +1,14 @@
 import { own } from '@inixiative/field-map';
-import { isEqual } from 'es-toolkit';
 import { actionsEntryHolds } from './actionsEntryHolds';
+import { isEqualValue } from './equal';
 import type { EntitlementEntry } from './permix';
 
 /** True when `held` grants everything `entry` grants — same resource, anchor, `where` and `grantsBelow`, and every action `entry` holds. */
 export const coversEntitlement = (held: EntitlementEntry, entry: EntitlementEntry): boolean =>
   held.resource === entry.resource &&
   (held.grantsBelow === true) === (entry.grantsBelow === true) &&
-  isEqual(held.anchor, entry.anchor) &&
-  isEqual(held.where, entry.where) &&
+  isEqualValue(held.anchor, entry.anchor) &&
+  isEqualValue(held.where, entry.where) &&
   actionsEntryHolds(entry).every((action) => own(held.actions, action) === true);
 
 /** Drop any entry another covers; of identical ones keep the first. Order is preserved. */
