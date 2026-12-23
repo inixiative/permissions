@@ -18,7 +18,7 @@ import { fieldOfResource } from './resourceNames';
 import { keysFrom } from './rowKeys';
 import type { ResolvedSchemaMap, SchemaMap } from './schemaMap';
 import type { Row } from './types';
-import { isExclusion, type Leaf, rootLeaves } from './whereConjuncts';
+import { exclusionOf, type Leaf, rootLeaves } from './whereConjuncts';
 
 const isScalar = (value: unknown) => value === null || typeof value !== 'object';
 
@@ -108,7 +108,7 @@ export const pseudoRecordsBelowAnchor = <R extends string>(
   where?: Condition,
 ): Row[] => {
   // why: an exclusion may narrow a read, never the kinds a writer must cover
-  const leaves = rootLeaves(where).filter((leaf) => !isExclusion(leaf));
+  const leaves = rootLeaves(where).filter((leaf) => !exclusionOf(leaf));
   const recordsOnePerKind = (
     current: R,
     segment: string,

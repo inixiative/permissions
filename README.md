@@ -29,7 +29,7 @@ bun add @inixiative/permissions @inixiative/json-rules @inixiative/globals
 npm install @inixiative/permissions @inixiative/json-rules @inixiative/globals
 ```
 
-`@inixiative/json-rules` (`^4.15.3`) and `@inixiative/globals` (`^0.1.0`) are peer dependencies. `@inixiative/field-map` installs automatically as a direct dependency.
+`@inixiative/json-rules` (`^4.15.4`) and `@inixiative/globals` (`^0.1.0`) are peer dependencies. `@inixiative/field-map` installs automatically as a direct dependency.
 
 If you use Prisma, generate your typed `FieldMap` from the generated Prisma client (run after `prisma generate`):
 

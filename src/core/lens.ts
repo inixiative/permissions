@@ -43,7 +43,7 @@ import {
   suppliedSetAt,
 } from './supplied';
 import type { ActionRule } from './types';
-import { conjuncts, isExclusion } from './whereConjuncts';
+import { conjuncts, exclusionOf } from './whereConjuncts';
 
 /** Chains of at most `depth` relations; a row's lens (one kind per polymorphic model) is reported over `report`, refused over `refuse`. */
 export const relationLensLimits = { depth: 20, report: 1_000, refuse: 10_000 };
@@ -403,8 +403,9 @@ export const issuesForReadsOutsideLens = (
   // why: exclusions need a record column even where positive rules may also read supplied data.
   // A mismatched literal could admit every row, so it must refuse the read.
   for (const part of conjuncts(condition)) {
-    if (!isExclusion(part)) continue;
-    const field = fieldOfResource(schemaMap, at.resource, part.field);
+    const exclusion = exclusionOf(part);
+    if (!exclusion) continue;
+    const field = fieldOfResource(schemaMap, at.resource, exclusion.field);
     if (
       !at.lens ||
       !field ||
@@ -413,13 +414,13 @@ export const issuesForReadsOutsideLens = (
         field.kind === 'enum' ||
         (field.kind === 'scalar' && ['String', 'Int', 'Float', 'Boolean'].includes(field.type))
       ) ||
-      !validateRuleInLens(part, at.lens).ok
+      !validateRuleInLens(exclusion, at.lens).ok
     )
       return [
         {
           path,
           code: 'lens',
-          message: `an exclusion on \`${part.field}\` needs a matching scalar field and literal`,
+          message: `an exclusion on \`${exclusion.field}\` needs a matching scalar field and literal`,
         },
       ];
   }
