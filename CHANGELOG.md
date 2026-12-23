@@ -1,3 +1,7 @@
+## 1.5.1 — guarded exclusions are checked by json-rules
+
+- The check for a literal `notEquals` or `notIn` beside its `exists` is json-rules' `positive: 'guardedExclusions'`, so `@inixiative/json-rules` `^4.15.2` is the peer. The rules accepted and refused are the same.
+
 ## 1.5.0 — guarded exclusions in permission rules and entitlements
 
 - Schema actions, row `permissionRules`, tenant `additionalRules` and entitlement `where` accept literal `notEquals` and `notIn` beside a plain `exists` on the same mapped scalar field in the outer condition `all`. Missing and null values fail that branch.
