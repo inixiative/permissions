@@ -415,6 +415,10 @@ Entitlement lookup builds a lazy per-holder anchor index on first entitlement ch
 - [Verb catalog (`docs/VERBS.md`)](./docs/VERBS.md): one verb per public operation and internal invariant, enforced by `test/verbs.test.ts`.
 - [Changelog (`CHANGELOG.md`)](./CHANGELOG.md): release history through `1.4.0`.
 
+## Contributing
+
+Contributions are welcome. Read the [contributing guide](https://github.com/inixiative/.github/blob/main/CONTRIBUTING.md) before you open a pull request. Aron Greenspan and the inixiative project own all inixiative work, and merged contributions become theirs under the contributor agreement.
+
 ## License
 
 MIT
