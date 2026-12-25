@@ -11,7 +11,7 @@
       }
     }
   },
-  "Brands": {
+  "Stores": {
     "dbName": null,
     "fields": {
       "uuid": {
@@ -29,7 +29,7 @@
       }
     }
   },
-  "FanUsers": {
+  "Shoppers": {
     "dbName": null,
     "fields": {
       "uuid": {
@@ -46,7 +46,7 @@
         "isList": false,
         "isId": false
       },
-      "brandUuid": {
+      "storeUuid": {
         "kind": "scalar",
         "type": "String",
         "isRequired": true,
@@ -58,22 +58,22 @@
         "type": "User",
         "isList": false,
         "isRequired": false,
-        "relationName": "FanUsersToUser",
+        "relationName": "ShoppersToUser",
         "fromFields": ["userUuid"],
         "toFields": ["uuid"]
       },
-      "brand": {
+      "store": {
         "kind": "object",
-        "type": "Brands",
+        "type": "Stores",
         "isList": false,
         "isRequired": true,
-        "relationName": "BrandsToFanUsers",
-        "fromFields": ["brandUuid"],
+        "relationName": "StoresToShoppers",
+        "fromFields": ["storeUuid"],
         "toFields": ["uuid"]
       }
     }
   },
-  "BrandUsers": {
+  "StaffUsers": {
     "dbName": null,
     "fields": {
       "uuid": {
@@ -90,7 +90,7 @@
         "isList": false,
         "isId": false
       },
-      "brandUuid": {
+      "storeUuid": {
         "kind": "scalar",
         "type": "String",
         "isRequired": true,
@@ -102,22 +102,22 @@
         "type": "User",
         "isList": false,
         "isRequired": false,
-        "relationName": "BrandUsersToUser",
+        "relationName": "StaffUsersToUser",
         "fromFields": ["userUuid"],
         "toFields": ["uuid"]
       },
-      "brand": {
+      "store": {
         "kind": "object",
-        "type": "Brands",
+        "type": "Stores",
         "isList": false,
         "isRequired": true,
-        "relationName": "BrandUsersToBrands",
-        "fromFields": ["brandUuid"],
+        "relationName": "StaffUsersToStores",
+        "fromFields": ["storeUuid"],
         "toFields": ["uuid"]
       }
     }
   },
-  "ForumUser": {
+  "ChatMember": {
     "dbName": null,
     "fields": {
       "uuid": {
@@ -127,52 +127,52 @@
         "isList": false,
         "isId": true
       },
-      "fanUserUuid": {
+      "shopperUuid": {
         "kind": "scalar",
         "type": "String",
         "isRequired": false,
         "isList": false,
         "isId": false
       },
-      "fanUser": {
+      "shopper": {
         "kind": "object",
-        "type": "FanUsers",
+        "type": "Shoppers",
         "isList": false,
         "isRequired": false,
-        "relationName": "FanUsersToForumUser",
-        "fromFields": ["fanUserUuid"],
+        "relationName": "ShoppersToChatMember",
+        "fromFields": ["shopperUuid"],
         "toFields": ["uuid"]
       },
-      "brandUserUuid": {
+      "staffUserUuid": {
         "kind": "scalar",
         "type": "String",
         "isRequired": false,
         "isList": false,
         "isId": false
       },
-      "brandUser": {
+      "staffUser": {
         "kind": "object",
-        "type": "BrandUsers",
+        "type": "StaffUsers",
         "isList": false,
         "isRequired": false,
-        "relationName": "BrandUsersToForumUser",
-        "fromFields": ["brandUserUuid"],
+        "relationName": "StaffUsersToChatMember",
+        "fromFields": ["staffUserUuid"],
         "toFields": ["uuid"]
       },
-      "brandUuid": {
+      "storeUuid": {
         "kind": "scalar",
         "type": "String",
         "isRequired": false,
         "isList": false,
         "isId": false
       },
-      "brand": {
+      "store": {
         "kind": "object",
-        "type": "Brands",
+        "type": "Stores",
         "isList": false,
         "isRequired": false,
-        "relationName": "BrandsToForumUser",
-        "fromFields": ["brandUuid"],
+        "relationName": "StoresToChatMember",
+        "fromFields": ["storeUuid"],
         "toFields": ["uuid"]
       }
     }
@@ -187,7 +187,7 @@
         "isList": false,
         "isId": true
       },
-      "brandUuid": {
+      "storeUuid": {
         "kind": "scalar",
         "type": "String",
         "isRequired": true,
@@ -201,18 +201,18 @@
         "isList": false,
         "isId": false
       },
-      "brand": {
+      "store": {
         "kind": "object",
-        "type": "Brands",
+        "type": "Stores",
         "isList": false,
         "isRequired": true,
-        "relationName": "BrandsToConversation",
-        "fromFields": ["brandUuid"],
+        "relationName": "StoresToConversation",
+        "fromFields": ["storeUuid"],
         "toFields": ["uuid"]
       },
       "createdBy": {
         "kind": "object",
-        "type": "ForumUser",
+        "type": "ChatMember",
         "isList": false,
         "isRequired": true,
         "relationName": "ConversationCreatedBy",
@@ -229,7 +229,7 @@
         "toFields": [],
         "annotations": {
           "permissions": {
-            "down": ["forumUser.fanUser.user", "forumUser.brandUser.user"]
+            "down": ["chatMember.shopper.user", "chatMember.staffUser.user"]
           }
         }
       },
@@ -261,7 +261,7 @@
         "isList": false,
         "isId": false
       },
-      "forumUserUuid": {
+      "chatMemberUuid": {
         "kind": "scalar",
         "type": "String",
         "isRequired": true,
@@ -284,13 +284,13 @@
         "fromFields": ["conversationUuid"],
         "toFields": ["uuid"]
       },
-      "forumUser": {
+      "chatMember": {
         "kind": "object",
-        "type": "ForumUser",
+        "type": "ChatMember",
         "isList": false,
         "isRequired": false,
-        "relationName": "ConversationParticipantToForumUser",
-        "fromFields": ["forumUserUuid"],
+        "relationName": "ConversationParticipantToChatMember",
+        "fromFields": ["chatMemberUuid"],
         "toFields": ["uuid"]
       }
     }

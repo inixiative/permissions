@@ -5,12 +5,12 @@ describe('prismaIncludeOfDown: the `down` that `loadMany` is given, as a Prisma 
   test('a declared path nests an include, and a leaf is true', () => {
     expect(
       prismaIncludeOfDown({
-        participants: { forumUser: { fanUser: { user: {} }, brandUser: {} } },
+        participants: { chatMember: { shopper: { user: {} }, staffUser: {} } },
       }),
     ).toEqual({
       participants: {
         include: {
-          forumUser: { include: { fanUser: { include: { user: true } }, brandUser: true } },
+          chatMember: { include: { shopper: { include: { user: true } }, staffUser: true } },
         },
       },
     });

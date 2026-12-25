@@ -24,7 +24,7 @@ export const keyFromResourceAndColumns = (resource: string, where: Row): string 
     ),
   );
 
-// why: the engine id field is what the app loads by (Zealot's `uuid`), so it wins over the model's `isId`
+// why: the engine id field is what the app loads by (a `uuid`, say), so it wins over the model's `isId`
 /** The columns that pick a row, with the values the row holds: the engine id field when the model has it and the row a value, else the model's id columns, else undefined. */
 export const identityColumnsOfRow = (
   fieldMapsWithPolymorphism: FieldMapsWithPolymorphism,

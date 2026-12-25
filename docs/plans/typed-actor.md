@@ -15,13 +15,13 @@ Rules in use today (the whole survey):
 |---|---|---|
 | template, Kingdom, Tribe | `actorIsUser` | `__actor.model = 'User'` |
 | template, Kingdom, Tribe | `actorIsDelegateOfUser` | `__actor.record.ownerModel = 'User'` |
-| Zealot | `actorIsUser`, `apiToken`, `actorIsUserOrUserKey` | `__actor.model`, `__actor.record.ownerType`, `__actor.record.parentTokenUuid` |
-| Zealot | `actorIsNotImpersonating` | `__actor.impersonatedBy` (on the actor, not its row) |
-| Zealot | `user`, `conversation` | `path: '__actor.record.uuid'` |
+| an app with user-owned keys | `actorIsUser`, `apiToken`, `actorIsUserOrUserKey` | `__actor.model`, `__actor.record.ownerType`, `__actor.record.parentTokenUuid` |
+| an app with impersonation | `actorIsNotImpersonating` | `__actor.impersonatedBy` (on the actor, not its row) |
+| an app with conversations | `user`, `conversation` | `path: '__actor.record.uuid'` |
 
-None reads a row related to the actor. Also reading the actor: Zealot's
-`actionReachable.ts:53` evaluates rules against `{ __actor: permix.getActor() }` for role reflection
-(`roleReflection.ts:54` builds a stand-in actor); the CI fixture
+None reads a row related to the actor. Also reading the actor: role
+reflection in an app, which evaluates rules against `{ __actor: permix.getActor() }` and builds a
+stand-in actor; the CI fixture
 `scripts/ci/rule-violations/rebac-schema-never-reads-full/` in template, Kingdom and Tribe; and
 permissions' own tests (`check.test.ts`, `relationLens.test.ts`, `lensesAtListItem.test.ts`).
 Foundry reads none. Unchanged and correct as they are: a token acting through its owner's
@@ -35,8 +35,7 @@ Aron 11-19: "Instead of the DB prefix, we should have the actor prefix, right? T
 the `__actor`. We can just use a normal prefix of `actor:`." So the actor is a json-rules bridge to
 a map named `actor`, read with json-rules' own bridge spelling, and `__actor` goes.
 
-1. **The app declares who can act**, on the `SchemaMap`: `actors: ['User', 'Token']` (Zealot:
-   `['User', 'ApiToken']`), models of `fieldMap`. The app's `ActorModel` constant is derived from it.
+1. **The app declares who can act**, on the `SchemaMap`: `actors: ['User', 'Token']`, models of `fieldMap`. The app's `ActorModel` constant is derived from it.
 2. **The rule lens bridges to the actor.** `lensAnchoredAtModel` builds the rule lens over
    `stitchFieldMaps({ maps: { app: fieldMap, actor: <the declared models> }, bridges })`, one
    one-to-one bridge from the anchored model to each `actor:<Model>`, and turns each on at the root
@@ -51,8 +50,8 @@ a map named `actor`, read with json-rules' own bridge spelling, and `__actor` go
    The plain lens (a `where`) has no actor bridge, so a `where` still cannot read the actor.
 3. **The check puts the actor's row under its bridge key.** `setActor({ model, record })` is
    unchanged for the app; where `evaluate.ts` injected `__actor` it now writes
-   `{ ...record, ['actor:' + model]: actor.record }` (one exported function, which Zealot's
-   `actionReachable` also calls). `check()` is bridge-unaware and reads the key by plain property
+   `{ ...record, ['actor:' + model]: actor.record }` (one exported function, which
+   role reflection also calls). `check()` is bridge-unaware and reads the key by plain property
    access, as json-rules documents for every bridge. A model not in `actors` throws once when a walk
    starts.
 4. **Only the actor's own columns** (Aron 11-19: "you can put the token into a relation check").
@@ -71,7 +70,7 @@ action }` would be a hop to the actor's row, a new kind of check, not asked for.
 
 ### Actor-level fields and a row-less actor
 
-Zealot's `impersonatedBy` sits on the actor, not its row, and its `Internal` actor has no row. With
+An `impersonatedBy` can sit on the actor, not its row, and an `Internal` actor has no row. With
 no `__actor` object they need a home: `impersonatedBy` as a declared column of the acting model's
 slot in the `actor` map (`actor:User.impersonatedBy`, injected onto the row), and `Internal` as an
 `actor:Internal` model with no columns but `id`. Open for the review and for Aron.
@@ -81,11 +80,10 @@ slot in the `actor` map (`actor:User.impersonatedBy`, injected onto the row), an
 - template, Kingdom, Tribe: `__actor.model = 'User'` → `actor:User.id exists`;
   `__actor.record.ownerModel` → `actor:Token.ownerModel`; declare `actors: ['User', 'Token']` in
   `packages/db/src/schemaMap.ts`; re-spell the `rebac-schema-never-reads-full` CI fixture.
-- Zealot (a ticket for Alexandre, never merged by an agent): Zealot is on permissions 0.21.1 and
-  json-rules 3.22, so this rides the json-rules 4 / field-map cut-over (ZLT-7009). Then
+- An app still on json-rules 3 takes this with its json-rules 4 / field-map cut-over. Then
   `record.ownerType` / `record.parentTokenUuid` → `apiToken.*`; `record.uuid` → `user.uuid` (a token
-  actor no longer matches a user's uuid, which it never should have); `actionReachable` and
-  `roleReflection` through the exported injection; declare `ApiToken: 'apiToken'`, `Internal: null`,
+  actor no longer matches a user's uuid, which it never should have); role reflection goes
+  through the exported injection; declare `ApiToken: 'apiToken'`, `Internal: null`,
   `fields: { impersonatedBy }`. `actorIsNotImpersonating` (`impersonatedBy notExists`) is not
   positive, which the current engine refuses, so it needs a positive spelling (for example an
   `impersonating: Boolean` actor field set false).

@@ -146,7 +146,7 @@ const listDeclaredByDown = (
     down.some((path) => typeof path !== 'string' || !dottedPath.test(path))
   )
     throw new Error(
-      `${at}: \`down\` is a list of dotted relation paths, \`[forumUser.fanUser, forumUser.brandUser]\`, got ${JSON.stringify(down)}`,
+      `${at}: \`down\` is a list of dotted relation paths, \`[chatMember.shopper, chatMember.staffUser]\`, got ${JSON.stringify(down)}`,
     );
   const tree: SpelledRelationTree = {};
   for (const path of (down as string[]).map((dotted) => dotted.split('.'))) {
