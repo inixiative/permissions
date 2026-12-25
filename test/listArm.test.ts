@@ -171,7 +171,7 @@ const store = (): Store => ({
     { uuid: 'fu-fay', shopperUuid: 'f-fay', staffUserUuid: null, storeUuid: 'b1' },
     { uuid: 'fu-rex', shopperUuid: null, staffUserUuid: 'bu-rex', storeUuid: 'b1' },
     { uuid: 'fu-lee', shopperUuid: 'f-lee', staffUserUuid: null, storeUuid: 'b1' },
-    { uuid: 'fu-dual-fan', shopperUuid: 'f-dual', staffUserUuid: null, storeUuid: 'b1' },
+    { uuid: 'cm-dual-shopper', shopperUuid: 'f-dual', staffUserUuid: null, storeUuid: 'b1' },
     { uuid: 'fu-dual-rep', shopperUuid: null, staffUserUuid: 'bu-dual', storeUuid: 'b1' },
     { uuid: 'fu-ghost', shopperUuid: null, staffUserUuid: null, storeUuid: 'b1' },
   ],
@@ -185,7 +185,12 @@ const store = (): Store => ({
     { uuid: 'p-fay', conversationUuid: 'c1', chatMemberUuid: 'fu-fay', status: 'active' },
     { uuid: 'p-rex', conversationUuid: 'c1', chatMemberUuid: 'fu-rex', status: 'active' },
     { uuid: 'p-lee', conversationUuid: 'c1', chatMemberUuid: 'fu-lee', status: 'left' },
-    { uuid: 'p-d1', conversationUuid: 'c-dual', chatMemberUuid: 'fu-dual-fan', status: 'active' },
+    {
+      uuid: 'p-d1',
+      conversationUuid: 'c-dual',
+      chatMemberUuid: 'cm-dual-shopper',
+      status: 'active',
+    },
     { uuid: 'p-d2', conversationUuid: 'c-dual', chatMemberUuid: 'fu-dual-rep', status: 'active' },
     { uuid: 'p-ghost', conversationUuid: 'c-ghost', chatMemberUuid: 'fu-ghost', status: 'active' },
   ],
@@ -427,14 +432,14 @@ describe('entitlements met on an item', () => {
     ref,
     grantsBelow: true,
   });
-  const onFay = asFay('fay-fan', { resource: 'db:Shoppers', id: 'f-fay' });
+  const onFay = asFay('fay-shopper', { resource: 'db:Shoppers', id: 'f-fay' });
 
   test('one anchored at the membership row counts: a delegate of the participant is in', async () => {
     const hal = await person('u-hal');
     await hal.setup([onFay], { owner: await person('u-fay') });
     const c1 = await conversation('c1');
     expect(check(hal, schema, on(c1), 'isParticipant')).toBe(true);
-    expect(paths(hal, schema, on(c1), 'isParticipant')).toEqual([[['fay-fan']]]);
+    expect(paths(hal, schema, on(c1), 'isParticipant')).toEqual([[['fay-shopper']]]);
   });
 
   test('one whose anchor path is not loaded under the item reaches nothing', async () => {
@@ -486,11 +491,11 @@ describe('capping, paths and cycles', () => {
       ref,
     });
     await hal.setup(
-      [through('fan', 'db:Shoppers', 'f-dual'), through('rep', 'db:StaffUsers', 'bu-dual')],
+      [through('shopper', 'db:Shoppers', 'f-dual'), through('rep', 'db:StaffUsers', 'bu-dual')],
       { owner: dual },
     );
     const record = await conversation('c-dual');
-    expect(paths(hal, schema, on(record), 'isParticipant')).toEqual([[['fan']], [['rep']]]);
+    expect(paths(hal, schema, on(record), 'isParticipant')).toEqual([[['shopper']], [['rep']]]);
     const one = acting(pathsWithRules(schemaMap, { limit: 1 }));
     expect(() => one(hal, schema, on(record), 'isParticipant')).toThrow(PathLimitError);
   });

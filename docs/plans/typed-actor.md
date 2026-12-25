@@ -15,9 +15,9 @@ Rules in use today (the whole survey):
 |---|---|---|
 | template, Kingdom, Tribe | `actorIsUser` | `__actor.model = 'User'` |
 | template, Kingdom, Tribe | `actorIsDelegateOfUser` | `__actor.record.ownerModel = 'User'` |
-| an app with user-owned keys | `actorIsUser`, `apiToken`, `actorIsUserOrUserKey` | `__actor.model`, `__actor.record.ownerType`, `__actor.record.parentTokenUuid` |
-| an app with impersonation | `actorIsNotImpersonating` | `__actor.impersonatedBy` (on the actor, not its row) |
-| an app with conversations | `user`, `conversation` | `path: '__actor.record.uuid'` |
+| another app | `actorIsUser`, `apiToken`, `actorIsUserOrUserKey` | `__actor.model`, `__actor.record.ownerType`, `__actor.record.parentTokenUuid` |
+| another app | `actorIsNotImpersonating` | `__actor.impersonatedBy` (on the actor, not its row) |
+| another app | `user`, `conversation` | `path: '__actor.record.uuid'` |
 
 None reads a row related to the actor. Also reading the actor: role
 reflection in an app, which evaluates rules against `{ __actor: permix.getActor() }` and builds a
