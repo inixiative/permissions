@@ -1531,20 +1531,20 @@ describe('a row’s key', () => {
       fieldMaps: {
         db: {
           models: {
-            Brand: {
+            Store: {
               fields: { id: column('Int', { isId: true }), uuid: col },
             },
           },
         },
       },
     };
-    expect(identityKeyOfRow(keyed, 'db:Brand', { uuid: 'b-1' }, 'uuid')).toBe(
-      identityKeyOfRow(keyed, 'db:Brand', { uuid: 'b-1', id: 7 }, 'uuid'),
+    expect(identityKeyOfRow(keyed, 'db:Store', { uuid: 'b-1' }, 'uuid')).toBe(
+      identityKeyOfRow(keyed, 'db:Store', { uuid: 'b-1', id: 7 }, 'uuid'),
     );
-    expect(identityKeyOfRow(keyed, 'db:Brand', { id: 7 }, 'uuid')).toBe(
-      identityKeyOfRow(keyed, 'db:Brand', { id: 7 }, 'uuid'),
+    expect(identityKeyOfRow(keyed, 'db:Store', { id: 7 }, 'uuid')).toBe(
+      identityKeyOfRow(keyed, 'db:Store', { id: 7 }, 'uuid'),
     );
-    expect(identityKeyOfRow(keyed, 'db:Brand', {}, 'uuid')).toBeUndefined();
+    expect(identityKeyOfRow(keyed, 'db:Store', {}, 'uuid')).toBeUndefined();
   });
 
   test('composite values never collide across a NUL', () => {
@@ -1566,9 +1566,9 @@ describe('a row’s key', () => {
 });
 
 describe('the apps’ own maps', () => {
-  const zealot: SchemaMap = declaringSuppliedBridges({
+  const conversations: SchemaMap = declaringSuppliedBridges({
     permissions: {},
-    fieldMaps: { db: { models: loadModels('zealot') } },
+    fieldMaps: { db: { models: loadModels('conversation') } },
     suppliedFieldMaps: { actor: actorMap },
   });
   const participantReads = (field: string): Rules => ({
@@ -1593,16 +1593,16 @@ describe('the apps’ own maps', () => {
     },
   });
 
-  test('Zealot: under a participant a declared path reads; at a landing only the rest of `down` does', () => {
-    const ask = acting(checkWithRules(zealot));
+  test('Conversation: under a participant a declared path reads; at a landing only the rest of `down` does', () => {
+    const ask = acting(checkWithRules(conversations));
     const record = {
       uuid: 'c1',
-      participants: [{ uuid: 'p1', forumUser: { fanUser: { userUuid: 'u-fay' } } }],
+      participants: [{ uuid: 'p1', chatMember: { shopper: { userUuid: 'u-fay' } } }],
     };
     const fay: PermixLike = { check: () => false };
     actedBy.set(fay, { uuid: 'u-fay' });
-    const declared = participantReads('forumUser.fanUser.userUuid');
-    expect(validateSchemaMap(mapWith(zealot, declared)).ok).toBe(true);
+    const declared = participantReads('chatMember.shopper.userUuid');
+    expect(validateSchemaMap(mapWith(conversations, declared)).ok).toBe(true);
     expect(ask(fay, declared, { resource: 'db:Conversation', record }, 'act')).toBe(true);
     const landing: Rules = {
       permissions: {
@@ -1611,18 +1611,18 @@ describe('the apps’ own maps', () => {
             act: {
               rel: 'participants',
               arrayOperator: 'any',
-              condition: { rel: 'forumUser', action: 'x' },
+              condition: { rel: 'chatMember', action: 'x' },
             },
           },
         },
-        'db:ForumUser': {
+        'db:ChatMember': {
           actions: {
             x: {
               rule: {
                 all: [
-                  { field: 'brand.uuid', operator: 'exists' },
+                  { field: 'store.uuid', operator: 'exists' },
                   { field: 'actor:User.uuid', operator: 'exists' },
-                  { field: 'brand.uuid', operator: 'equals', path: 'actor:User.uuid' },
+                  { field: 'store.uuid', operator: 'equals', path: 'actor:User.uuid' },
                 ],
               },
             },
@@ -1631,7 +1631,9 @@ describe('the apps’ own maps', () => {
       },
     };
     expect([
-      ...new Set(validateSchemaMap(mapWith(zealot, landing)).errors.map((issue) => issue.code)),
+      ...new Set(
+        validateSchemaMap(mapWith(conversations, landing)).errors.map((issue) => issue.code),
+      ),
     ]).toEqual(['down']);
   });
 

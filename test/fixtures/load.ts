@@ -5,7 +5,7 @@ import { type AnnoValue, type FieldMap, fieldOf, modelOf } from '@inixiative/fie
 type Models = FieldMap['models'];
 
 /** A slice of the app's Prisma schema as field-map emits it, annotations included. */
-export const loadModels = (name: 'zealot' | 'kingdom'): Models =>
+export const loadModels = (name: 'conversation' | 'kingdom'): Models =>
   JSON.parse(readFileSync(join(import.meta.dir, `${name}.map.json`), 'utf8')) as Models;
 
 /** `models` with one field's `@permissions(...)` annotation replaced, or removed. */

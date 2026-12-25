@@ -368,11 +368,10 @@ field name, each item holding the row on every declared path. The hydrator knows
   bigint foreign key on any to-one threw.
 - **Why.** A declared list is one jump to explicit leaves, so the tree under it is a finite
   include the declaration already spells (Aron, 2026-11-19: "things that have `down`, the `down`
-  should become an include", "load should just also include down"). The per-row reads cost, in
-  Zealot, one query plus two cache reads per participant on every check that reached a
-  conversation (102 reads at 50 participants, measured 2026-11-19). Zealot is the only app that
-  declares a list; template, Kingdom and Tribe declare none and their two-parameter `load` is
-  unaffected.
+  should become an include", "load should just also include down"). The per-row reads cost
+  one query plus two cache reads per participant on every check that reached a
+  conversation (102 reads at 50 participants, measured 2026-11-19). An app that
+  declares no list (template, Kingdom, Tribe) keeps its two-parameter `load` unaffected.
 
 ### An app can hand the check more rules for a record
 

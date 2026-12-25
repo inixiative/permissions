@@ -372,7 +372,7 @@ A `{ rel, action }` walk is to-one and never crosses a list. A rule that turns o
             },
           },
           { any: [
-            { rel: 'member.fanUser', action: 'operate' },
+            { rel: 'member.shopper', action: 'operate' },
             { rel: 'member.staffUser', action: 'operate' },
           ] },
         ],
@@ -427,7 +427,7 @@ key with two meanings is what `validateActionRule` would have to guess at.
 
 ```prisma
 model Conversation {
-  /// @permissions(down: [member.fanUser.user, member.staffUser.user])
+  /// @permissions(down: [member.shopper.user, member.staffUser.user])
   participants ConversationParticipant[]
 }
 ```
@@ -467,7 +467,7 @@ crossed.
 - **A list never passes on a stand-in.** The pseudo record a grant is checked on has no lists:
   `pseudoRecordsBelowAnchor` builds keys and parents, never items, and a `where` cannot set one (only scalar
   values are copied, see [Granting one](#granting-one)). So nobody grants "participant of every
-  conversation in the brand"; a grant that rests on the list is anchored where a real list is (the
+  conversation in the store"; a grant that rests on the list is anchored where a real list is (the
   conversation itself, or a record below it).
 - **Entitlements under an item** work as anywhere: one held on a membership row makes its holder
   count where that member is a participant, because a delegate of the participant is the
@@ -483,9 +483,9 @@ must carry: every relation a rule walks or reads under an item, followed through
 walk lands on, is inside a declared path. A check refuses a schema that breaks this on first use,
 the way it refuses a negated rule, so it cannot go unnoticed in an app that never runs
 `validateSchemaMap`. In the example `operate` on a membership is `{ rel: 'user', action: 'operate' }`,
-so the leaves are `member.fanUser.user` and `member.staffUser.user`: three segments.
+so the leaves are `member.shopper.user` and `member.staffUser.user`: three segments.
 
-Why the stricter reading. With only `member.fanUser` declared, the walk still passes for a person
+Why the stricter reading. With only `member.shopper` declared, the walk still passes for a person
 whose table holds an id-keyed grant of `operate` on their own membership row, because the table
 answers before the rule is walked. It denies for a person whose `operate` comes through the rule
 (`db:User.own`), and for a grantor judged the same way, although the same action on the same row
@@ -493,7 +493,7 @@ passes when the row is hydrated from above. One action answering two ways by how
 reached is the under-hydration the hydrator exists to remove, and the library cannot see tables
 from a schema. So the declaration follows the rule. To load less, say less in the rule: an action
 the table alone answers (`self: null`, granted by id on the membership row) needs only
-`member.fanUser`, and validates with two segments.
+`member.shopper`, and validates with two segments.
 
 Rules outside the schema are judged against the declaration too: see
 [where the lens runs](#what-a-rule-may-read-the-relation-lens).
@@ -1307,7 +1307,7 @@ The hydrator walks the relation graph **breadth-first, layer by layer**, sharing
 
 `loadMany` takes a third argument, `down`: what the resource declares with
 `/// @permissions(down: [...])`, as its declared lists by list field name, each with the paths
-under an item as nested relation names (`{ participants: { forumUser: { fanUser: {}, brandUser: {} } } }`;
+under an item as nested relation names (`{ participants: { chatMember: { shopper: {}, staffUser: {} } } }`;
 `{}` for a resource that declares none). The hydrator knows no ORM, so how the rows are read is
 yours; `prismaIncludeOfDown(down)` gives the Prisma `include` (undefined when there is nothing to
 include). Return each row with every list on it:

@@ -315,11 +315,11 @@ describe('walk modes', () => {
   test('under a list item, one row reached at two lens positions is walked at each', async () => {
     const schemaMap = mapOf(
       {
-        'db:member': { organization: 'db:organization', user: 'db:user', brand: 'db:brand' },
-        'db:brand': { user: 'db:user' },
+        'db:member': { organization: 'db:organization', user: 'db:user', store: 'db:store' },
+        'db:store': { user: 'db:user' },
       },
       {},
-      { 'db:organization': { members: { item: 'db:member', down: ['user', 'brand.user'] } } },
+      { 'db:organization': { members: { item: 'db:member', down: ['user', 'store.user'] } } },
     );
     const schema: Rules = {
       permissions: {
@@ -331,12 +331,12 @@ describe('walk modes', () => {
             read: {
               any: [
                 { rel: 'user', action: 'read' },
-                { rel: 'brand.user', action: 'read' },
+                { rel: 'store.user', action: 'read' },
               ],
             },
           },
         },
-        'db:brand': { actions: {} },
+        'db:store': { actions: {} },
         'db:user': { actions: { read: null } },
       },
     };
@@ -346,8 +346,8 @@ describe('walk modes', () => {
       organizationId: 'o1',
       userId: 'u1',
       user,
-      brandId: 'b1',
-      brand: { id: 'b1', userId: 'u1', user },
+      storeId: 'b1',
+      store: { id: 'b1', userId: 'u1', user },
     };
     const { counted, calls } = counting(await nobody());
     expect(
