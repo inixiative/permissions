@@ -49,7 +49,7 @@
     "@biomejs/biome": "2.5.2",
     "@inixiative/config": "^0.5.333",
     "@inixiative/globals": "^0.1.1",
-    "@inixiative/json-rules": "^4.16.2",
+    "@inixiative/json-rules": "^4.16.3",
     "@types/bun": "1.4.4",
     "lefthook": "2.1.9",
     "permix": "^3.6.0",
